@@ -510,11 +510,12 @@ def _attempt_entries(
         sub = _attempt_sub(clone)
         sub.selectors = ((chars, negated, arm),)
         sub.default = None
-        if take is not None and take.steals:
-            # A sole admitted arm is entered as this sub, not attempted. One
-            # of terminals matches as a leaf on the path that checks its span;
-            # any other runs framed, and a sub-run it roots that misses asks
-            # the island (`Attempting._attempt_run`).
+        if take is not None:
+            # A sole admitted arm is entered as this sub, not attempted, and
+            # every arm runs as one in a sub-run. One of terminals matches as
+            # a leaf on the path that checks its span, stealing or not; any
+            # other runs framed, and where the rule steals a sub-run it roots
+            # that misses asks the island (`Attempting._attempt_run`).
             sub.leaf = _checked_arm(clone, arm)
             sub.longest = take
         window = (

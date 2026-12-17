@@ -3072,3 +3072,8 @@ over the winner's span.
 
 `decisions.md`'s scan-gate entry: the condition `_scan_from` refuses on, the
 witness, and SECTIONS as the gate given up with its answers kept.
+
+## Every attempted rule's entries carry its take (2026-12-17)
+
+`decisions.md`'s text-extent entry: entries keep the longest take whether or
+not the rule steals, with the witness.

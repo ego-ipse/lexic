@@ -1581,6 +1581,12 @@ and the rule's island does. Its sole admitted arm, if two items or more of
 terminals, is a leaf carrying the take, so the frame-less matcher checks it;
 any other arm runs framed, and a sub-run it roots that misses asks the island
 (`Attempting._attempt_run`), so an inline group is covered too.
+Every attempted rule's entries carry its take, stealing or not, so an
+entry's match is checked as the rule's own would be. An entry run without
+it matched its loop over the follower a rival arm needed, unchecked, and the
+rival died before the audit saw it: `root ::= "a" z | z* "b"+` with
+`z ::= ";" [ab]* | "a" "b"?` on `a;b`. Only the miss-asks-the-island
+path stays the stealing rule's.
 Two followable ends of the island are ranked by the decider ("A boundary's
 two parses are ranked as Earley ranks them", below).
 
