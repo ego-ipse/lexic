@@ -69,8 +69,24 @@ def accept_handles(kern: Kernel) -> list[int]:
     the link table — the siblings live in other accepting ITEMS — and so has to
     be enumerated here rather than found by a walk.
     """
-    bits, n = kern.tables.packing.bits, len(kern.text)
-    return [(item << bits) | n for item in accept_items(kern)]
+    return start_handles(kern, len(kern.text))
+
+
+def start_handles(kern: Kernel, end: int) -> list[int]:
+    """Every completion of the start symbol from origin 0 to column ``end``,
+    as packed handles, in chart order.
+
+    :func:`accept_handles` at the input's end. Short of it, the productions an
+    island's kept end completes through: the island's window runs past that
+    end, so the whole-input readout never sees them.
+    """
+    accepts = kern.tables.decode.accept_codes
+    bits, mask = kern.tables.packing.bits, kern.tables.packing.mask
+    return [
+        (it << bits) | end
+        for it in kern.cols[end]
+        if it >> bits in accepts and it & mask == 0
+    ]
 
 
 def accept_items(kern: Kernel) -> list[int]:

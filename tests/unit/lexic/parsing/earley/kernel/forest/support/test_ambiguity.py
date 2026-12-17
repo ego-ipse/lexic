@@ -15,6 +15,7 @@ import math
 
 import pytest
 
+from lexic.compile import compile_text
 from lexic.exceptions import UnsupportedConstructError
 from lexic.ir import IrNone, IrStr
 from lexic.parsing.earley.kernel.forest.fasttree import FastTree, FirstTree, first_tree
@@ -35,8 +36,11 @@ from lexic.parsing.earley.kernel.forest.support.ambiguity import (
     remembered,
     same_value,
 )
+from lexic.parsing.earley.kernel.forest.support.readout import start_completions
+from lexic.parsing.earley.kernel.loop.kernel import Kernel
 from lexic.parsing.earley.kernel.tables.decider import LEFTMOST_LONGEST
 from lexic.parsing.earley.kernel.tables.splits import is_arm_choice
+from lexic.parsing.products import model_product
 from tests.parity_helpers import DECLINED, REFUSED, answers
 from tests.unit.lexic.parsing.earley.kernel.forest.forest_helpers import (
     kernel_and_handle,
@@ -177,6 +181,21 @@ def _settled(text: str, build, name: str, grammar: str = SAME_BOUNDARY) -> Meani
     first = first_tree(kernel, (handle,), LEFTMOST_LONGEST)
     assert first is not None
     return different_meaning(kernel, first, _builder(build), LEFTMOST_LONGEST)
+
+
+def test_a_sibling_production_is_found_at_an_end_short_of_the_input():
+    """``e``'s two productions complete over ``n`` while the input runs on, as
+    an island's window does past its kept end: they are still compared."""
+    compiled = compile_text(SAME_BOUNDARY, cache_key="meaning-short-end")
+    product = model_product(compiled.codegen_grammar, compiled.product)
+    kernel = Kernel(product.tables, "n;", True).run()
+    item = start_completions(kernel)[1]
+    handle = (item << kernel.tables.packing.bits) | 1
+    first = first_tree(kernel, (handle,), LEFTMOST_LONGEST)
+    assert first is not None
+    pair = different_meaning(kernel, first, _builder(repr), LEFTMOST_LONGEST)
+    assert pair.witness is not None
+    assert pair.witness.value != pair.first.value
 
 
 def test_no_witness_when_every_grouping_builds_the_same_value():

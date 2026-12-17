@@ -39,6 +39,7 @@ from lexic.parsing.earley.kernel.forest.support.readout import (
     root_ambiguous,
     start_completion_ends,
     start_completions,
+    start_handles,
     to_chart,
 )
 from lexic.parsing.earley.kernel.loop.kernel import Kernel
@@ -187,6 +188,24 @@ def test_accept_handles_pack_every_accepting_item_at_the_input_end():
     bits = kernel.tables.packing.bits
     assert accept_handles(kernel) == [(it << bits) | 1 for it in accept_items(kernel)]
     assert accept_handles(kernel)[0] == accept_handle(kernel)
+
+
+def test_start_handles_read_every_production_completing_short_of_the_input():
+    """Two productions complete over ``x`` and the input runs on: the
+    whole-input readout sees neither, the readout at that end sees both."""
+    kernel = Kernel(compile_tables(twin_arm_grammar()), "xx", record_links=True).run()
+    assert accept_handles(kernel) == []
+    handles = start_handles(kernel, 1)
+    assert len(handles) == 2
+    bits = kernel.tables.packing.bits
+    assert {handle & kernel.tables.packing.mask for handle in handles} == {1}
+    assert len({decode_item(kernel.tables, h >> bits)[1] for h in handles}) == 2
+
+
+def test_start_handles_at_the_input_end_are_the_accepting_handles():
+    """At the input's own end the two readouts are one."""
+    kernel = Kernel(compile_tables(twin_arm_grammar()), "x", record_links=True).run()
+    assert start_handles(kernel, 1) == accept_handles(kernel)
 
 
 def test_handle_node_is_the_node_a_packed_handle_stands_for():

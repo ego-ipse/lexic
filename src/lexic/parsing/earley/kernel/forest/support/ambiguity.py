@@ -32,8 +32,8 @@ from lexic.parsing.earley.kernel.forest.fasttree import (
 )
 from lexic.parsing.earley.kernel.forest.forest import ParseTree
 from lexic.parsing.earley.kernel.forest.support.readout import (
-    accept_handles,
     handle_node,
+    start_handles,
     to_chart,
 )
 from lexic.parsing.earley.kernel.tables.decider import LEFTMOST_LONGEST, Decider
@@ -327,16 +327,15 @@ def parent_edges(kernel: Kernel, root: int) -> dict[int, list[int]]:
 
 
 def _sibling_roots(kernel: Kernel, handle: int) -> list[int]:
-    """The OTHER whole-input completions of the start symbol, if any.
+    """The OTHER completions of the start symbol over ``handle``'s span.
 
     A many-production root is not an ambiguity point in the link table: the
     sibling productions live in other accepting ITEMS, which a walk down from
-    one of them never reaches. `s ::= s s | "a"` over `"aaa"` is exactly that
-    shape, and reading only the links calls it unambiguous.
+    one of them never reaches. `e ::= p | q` over `"n"` is exactly that shape.
+    Read at the handle's own end, which an island's window runs past.
     """
-    if (handle & kernel.tables.packing.mask) != len(kernel.text):
-        return []
-    return [other for other in accept_handles(kernel) if other != handle]
+    end = handle & kernel.tables.packing.mask
+    return [other for other in start_handles(kernel, end) if other != handle]
 
 
 def same_value(one: object, other: object) -> bool:

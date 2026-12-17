@@ -252,6 +252,20 @@ def test_island_parse_refuses_derivations_that_mean_different_things():
         island_parse(tables, "a", 0, "s", IslandPolicy(executor=compiled.executor))
 
 
+ROOT_PRODUCTIONS = 'root ::= p | q\np ::= "a"\nq ::= "a"\n'
+"""Two productions of the island's own start rule over one text: siblings at
+its kept end, not an arm choice under one of them."""
+
+
+def test_island_parse_refuses_two_productions_at_an_end_short_of_the_window():
+    """The window runs past ``a``, so the productions completing there are not
+    the whole window's: both are still compared, and they mean two things."""
+    compiled = compile_text(ROOT_PRODUCTIONS, cache_key="island-root-productions")
+    tables = compile_tables(compiled.codegen_grammar)
+    with pytest.raises(UnsupportedConstructError, match="mean different things"):
+        island_parse(tables, "a;", 0, "root", IslandPolicy(executor=compiled.executor))
+
+
 def test_island_parse_decides_a_grouping_rather_than_refusing(sss_compiled):
     """``s ::= s s`` groups ``aaa`` two ways, split at different boundaries:
     the decider keeps the first slot longest, so the island answers."""

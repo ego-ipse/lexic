@@ -44,3 +44,17 @@ def test_the_public_parse_refuses() -> None:
     compiled, _product = built(ARMS, "island-refusal-arms")
     with pytest.raises(UnsupportedConstructError):
         compiled.parse(";;a", cores=1)
+
+
+PRODUCTIONS = 'root ::= z ";"\nz ::= z "a" | p | q | ";"\np ::= "a"\nq ::= "a"\n'
+"""``z`` runs as an island whose window reaches past its kept end, because
+``z`` derives the ``;`` that follows it; over ``a`` it completes through two
+productions, ``p`` and ``q``, which mean different things."""
+
+
+def test_an_island_compares_every_production_completing_at_its_kept_end() -> None:
+    """The gated engine refuses ``a;``; the predictive route refuses or
+    declines with it, and never answers one of the two productions."""
+    predictive, gated = answers(PRODUCTIONS, "island-refusal-productions", "a;")
+    assert gated == REFUSED
+    assert predictive in (REFUSED, DECLINED)
