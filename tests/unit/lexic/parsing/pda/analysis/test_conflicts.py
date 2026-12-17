@@ -192,3 +192,41 @@ def test_arms_that_start_alike_are_not():
 def test_a_one_item_arm_is_not():
     """The span is checked on the multi-item path only."""
     assert not _greedy_exact("[a-z]*")
+
+
+def _root_arm_notes(arm: str) -> list[str]:
+    """The demotion notes of ``root``'s first arm, ``z`` then ``arm``, beside a
+    second arm ``z "a" "b"``."""
+    source = f'root ::= z {arm} | z "a" "b"\nz ::= ";"\n'
+    compiled = compile_text(source, cache_key=f"follower-{arm}")
+    analysis = GrammarAnalysis(lift_optional_nullables(compiled.codegen_grammar))
+    return analysis.demoted["root-arm1"]
+
+
+def test_a_one_character_take_a_longer_follower_needs_is_attempted() -> None:
+    """``[ab]?`` cannot fail once it takes ``a``, but ``"ab"*`` needed that
+    ``a``: the take kills the carving that completes, so it is attempted."""
+    assert _root_arm_notes('[ab]? "ab"*') == ["root-arm1[1]: loop iterations attempted"]
+
+
+def test_a_one_character_follower_leaves_the_greedy_split() -> None:
+    """``"a"*`` takes one character too: whatever it read from the ``a`` the
+    take holds, it reads one iteration later, so the split stands."""
+    assert _root_arm_notes('[ab]? "a"*') == ["root-arm1[1]: loop greedy split"]
+
+
+def test_a_longer_follower_past_a_one_character_one_is_attempted() -> None:
+    """``"a"*`` would leave the take its remainder, but ``"ab"*`` after it
+    needed the ``a`` too."""
+    assert _root_arm_notes('[ab]? "a"* "ab"*') == [
+        "root-arm1[1]: loop iterations attempted",
+        "root-arm1[2]: loop iterations attempted",
+    ]
+
+
+def test_a_reference_that_reads_one_character_leaves_the_greedy_split() -> None:
+    """``w`` reads one character in every derivation, so it is such a follower."""
+    source = 'root ::= z [ab]? w* | z "a" "b"\nz ::= ";"\nw ::= "b" | [ab]\n'
+    compiled = compile_text(source, cache_key="follower-one-character-ref")
+    analysis = GrammarAnalysis(lift_optional_nullables(compiled.codegen_grammar))
+    assert analysis.demoted["root-arm1"] == ["root-arm1[1]: loop greedy split"]

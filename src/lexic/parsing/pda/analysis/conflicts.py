@@ -35,7 +35,14 @@ from lexic.parsing.pda.analysis.gates.windows import (
     KWindowFirst,
     separable,
 )
-from lexic.parsing.pda.analysis.predicates import SEQ_ATOM, STOPSET_ATOM, seq_nullable
+from lexic.parsing.pda.analysis.predicates import (
+    SEQ_ATOM,
+    SPAN,
+    STOPSET_ATOM,
+    Span,
+    rule_spans,
+    seq_nullable,
+)
 from lexic.parsing.pda.analysis.taxonomy import AttemptSpec
 from lexic.parsing.pda.core.charsets import CharSet
 
@@ -183,24 +190,42 @@ def soft_gap_conflict(
 def _iteration_meets_a_follower(
     analysis: Any, items: Sequence[IrItem], k: int, first: CharSet
 ) -> bool:
-    """Whether loop ``k``'s iteration can fail after its gate admitted it where
-    an optional follower of another atom could have read the character.
+    """Whether loop ``k``'s take, once its gate admitted it, can cost the
+    carving that completes where a follower of another atom could have read
+    the character.
 
     A greedy split commits each iteration on its first character, and a plain
     stop-set fails the arm on a later mismatch inside it. That is sound only
     where nothing after the loop could have started there: the loop's own
-    next copy is the split, another item is not. A one-character atom's
-    iteration cannot fail once admitted.
+    next copy is the split, another item is not. A one-character iteration
+    cannot fail once admitted, but it still holds the character: that costs
+    nothing only where the follower reads one character too and may stop
+    short, so the take moves its run one iteration on.
     """
     atom = items[k].atom
-    if STOPSET_ATOM.resolve(atom).eval(analysis, atom, ()):
-        return False
+    single = STOPSET_ATOM.resolve(atom).eval(analysis, atom, ())
+    spans: list[dict[str, Span]] = []
     for item in items[k + 1 :]:
-        if item.atom != atom and first.overlaps(analysis.atom_first(item.atom)):
+        meets = item.atom != atom and first.overlaps(analysis.atom_first(item.atom))
+        if meets and not (single and _one_character_optional(analysis, item, spans)):
             return True
         if not analysis.item_nullable(item):
             return False
     return False
+
+
+def _one_character_optional(
+    analysis: Any, item: IrItem, spans: list[dict[str, Span]]
+) -> bool:
+    """Whether ``item`` reads one character per iteration and may read none.
+
+    :param spans: Every rule's span, computed by the first call that reads it.
+    """
+    if int(item.quantifier.lo):
+        return False
+    if not spans:
+        spans.append(rule_spans(analysis.rules))
+    return SPAN.resolve(item.atom).eval(analysis, item.atom, (spans[0],)) == (1.0, 1.0)
 
 
 def attempt_spec(analysis: Any, arms: Sequence[Sequence[IrItem]]) -> AttemptSpec:

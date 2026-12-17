@@ -7,6 +7,13 @@ and an attempt over root's arms read that failure as the arm's miss. The
 second arm was then built where Earley refuses ``aab`` as ambiguous. Such a
 loop is attempted now: an iteration that fails closes the loop, and the arm
 reads on.
+
+A one-character iteration cannot fail, but its take can still kill the only
+completing carving: under ``root ::= z [ab]? "ab"* | z "a" "b"``, ``[ab]?``
+takes the ``a`` of ``;ab`` that ``"ab"*`` needed, and the second arm was built
+where Earley refuses. That loop is attempted too, unless every follower it
+meets takes one character and may stop short: then the take only moves that
+follower's run one iteration later.
 """
 
 from __future__ import annotations
@@ -51,6 +58,11 @@ WITNESSES = {
         'z ::= [a;] "b"? "b"\n',
         "ababb",
     ),
+    "one-character take": ('root ::= z [ab]? "ab"* | z "a" "b"\nz ::= ";"\n', ";ab"),
+    "past a one-character follower": (
+        'root ::= z [ab]? "a"* "ab"* | z "a" "b"\nz ::= ";"\n',
+        ";ab",
+    ),
 }
 
 
@@ -70,8 +82,9 @@ def _notes(source: str) -> list[str]:
 
 
 def test_a_one_character_loop_keeps_the_greedy_split() -> None:
-    """An iteration of one character cannot fail once admitted, so the split
-    stands; a literal's can, so it is attempted."""
+    """An iteration of one character cannot fail once admitted, and ``"a"*``
+    reads one character too, so the split stands; a literal's iteration can
+    fail, so it is attempted."""
     assert any("loop greedy split" in n for n in _notes('root ::= [ab]* "a"*\n'))
     assert any(
         "loop iterations attempted" in n for n in _notes('root ::= "ab"* [ab]*\n')
