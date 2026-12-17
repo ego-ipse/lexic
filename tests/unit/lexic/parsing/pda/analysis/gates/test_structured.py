@@ -49,6 +49,7 @@ from lexic.parsing.pda.core.scanner import (
     SG_SCAN,
     ScanGate,
 )
+from tests.parity_helpers import answers
 from tests.unit.lexic.parsing.ir_fixtures import body_items
 from tests.unit.lexic.parsing.pda.analysis.gates.test_noise import (
     WS,
@@ -505,3 +506,73 @@ def test_a_loop_whose_body_can_be_its_noise_alone_gets_no_scan_gate():
     for loop in loops:
         gate = analysis.taxonomy.ready_loop_gates.get(id(loop))
         assert not (isinstance(gate, ScanGate) and gate.kind == SG_SCAN)
+
+
+# ── a skip only where the take cannot start inside the skipped run ─────────
+
+
+@pytest.mark.parametrize(
+    ("source", "rule", "note"),
+    [
+        (
+            'root ::= x? z? "b"\nx ::= "a" | z "c"\nz ::= "a"\n',
+            "root",
+            "root[0]: loop over-eats soft FOLLOW, not gatable",
+        ),
+        (
+            'root ::= x? w? z? "b"\nx ::= z "c" | w "a"\nz ::= "a"\nw ::= "d"\n',
+            "root",
+            "root[0]: loop over-eats soft FOLLOW, not gatable",
+        ),
+        (
+            'root ::= x w? z? "b"\nx ::= "" | z "c" | w "a"\nz ::= "a"\nw ::= "d"\n',
+            "x",
+            "x: arm 2 FIRST hits FOLLOW",
+        ),
+    ],
+    ids=["loop-direct-content", "loop-content-in-the-run", "empty-arm"],
+)
+def test_no_skip_gate_where_the_take_starts_inside_the_run(
+    source: str, rule: str, note: str
+) -> None:
+    """A gate that skips a run of ``z``/``w`` before it peeks reads the take
+    past the run, so it is refused wherever the take's own content can begin
+    with a character that starts the run: ``x``'s ``"a"`` at the cursor, or
+    the ``"a"`` after ``w`` that the run eats as a ``z``. The decision falls to
+    the attempt tier."""
+    analysis = text_analysis(source)
+    assert not [n for n in analysis.demoted.get(rule, ()) if "structured" in n]
+    assert note in analysis.conflicts[rule]
+    assert rule in analysis.taxonomy.attempts
+
+
+@pytest.mark.parametrize(
+    ("source", "text", "model"),
+    [
+        (
+            'root ::= x? z? "b"\nx ::= "a" | z "c"\nz ::= "a"\n',
+            "ab",
+            "Root(XArm1('a'))",
+        ),
+        (
+            'root ::= x? w? z? "b"\nx ::= z "c" | w "a"\nz ::= "a"\nw ::= "d"\n',
+            "dab",
+            "Root(XArm2(W('d')))",
+        ),
+        (
+            'root ::= x w? z? "b"\nx ::= "" | z "c" | w "a"\nz ::= "a"\nw ::= "d"\n',
+            "dab",
+            "Root(XArm2(W('d')))",
+        ),
+    ],
+    ids=["loop-direct-content", "loop-content-in-the-run", "empty-arm"],
+)
+def test_the_take_a_skip_would_have_passed_is_the_model(
+    source: str, text: str, model: str
+) -> None:
+    """The first slot takes, as leftmost-longest keeps it; the skip built the
+    model where ``x`` is absent and the run went to ``w``/``z``."""
+    assert answers(source, f"structured-take-{text}-{len(source)}", text) == (
+        model,
+        model,
+    )

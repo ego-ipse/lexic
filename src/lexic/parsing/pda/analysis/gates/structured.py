@@ -483,13 +483,29 @@ def _scan_from(
     Shared by the loop (:func:`_scan_or_probe_gate`) and arm
     (:func:`structured_arm_gate`) skip-then-peek paths: both reduce to a
     ``lead`` noise set, a ``take`` content lead and an ``exit_cs`` exit lead.
+
+    Refused where ``take`` meets the run's own FIRST: the peek reads the take
+    past the whole run, so a take whose content can begin where the run
+    begins, at the cursor through a nullable prefix or after a shorter noise
+    prefix, is one the skip would pass, and the run it skipped is not the one
+    leftmost-longest's first slot takes.
     """
+    if take.overlaps(_run_first(analysis, lead)):
+        return None
     if take.overlaps(exit_cs):
         return _probe_gate(analysis, lead, take, exit_cs)
     rec = build_recognizer(analysis.rules, lead)
     if rec is None:
         return None
     return ScanGate(SG_SCAN, rec, _root_idxs(rec, lead), (take.chars, take.negated))
+
+
+def _run_first(analysis: Any, lead: frozenset[str]) -> CharSet:
+    """The characters a run of ``lead`` rules can begin with."""
+    out = CharSet.EMPTY
+    for name in lead:
+        out = out.union(analysis.first[name])
+    return out
 
 
 def _arm_nullable(analysis: Any, arm: Sequence[IrItem]) -> bool:
