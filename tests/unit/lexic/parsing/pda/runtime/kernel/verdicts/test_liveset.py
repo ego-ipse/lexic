@@ -343,6 +343,29 @@ def test_readings_that_meet_with_different_values_are_ranked_there(
     assert (tally["agree"], tally["tie"], tally["drove"]) == (0, 0, 0), tally
 
 
+CARVED_TAIL = 'root ::= y* z?\ny ::= "a" z?\nz ::= "a"? "b"* | "a"\n'
+"""``ab`` is carved three ways inside ``root``'s one arm: ``z`` takes it whole,
+or ``y`` takes ``a`` and the ``b`` closes ``root``'s ``z`` or ``y``'s own. The
+readings part at loop and optional boundaries, never at an arm choice, and
+the decider keeps ``y*`` longest."""
+
+
+def test_readings_that_part_at_a_carving_inside_one_arm_are_ranked(
+    monkeypatch,
+) -> None:
+    """Readings that differ only in where one arm's slots end are a carving
+    question, which the rank answers: no meeting forks, and the predictive
+    engine answers with the gated engine's model. Refusing these meetings
+    would decline a document both engines can answer."""
+    compiled, _ = parity_helpers.built(CARVED_TAIL, "liveset-carved-tail")
+    tally = meeting_tally(compiled, "ab", monkeypatch)
+    assert tally["ranked"] >= 1, f"no longer meets — witnesses nothing: {tally}"
+    assert (tally["tie"], tally["drove"]) == (0, 0), tally
+    predictive, gated = parity_helpers.answers(CARVED_TAIL, "liveset-carved-tail", "ab")
+    assert gated == "Root((Y(Z('b')),), Z(''))"
+    assert predictive == gated
+
+
 REOPENING = (
     'root ::= arr\narr ::= "[" pair ("," pair)* "]"\n'
     'pair ::= "(" num ")" "," "(" num ")" | "(" num ")"\nnum ::= [0-9]+\n'
