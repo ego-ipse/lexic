@@ -8,6 +8,10 @@ answers as short hashes, so two censuses of the same generator compare entry by
 entry. The variants are the shapes that reach wrong models; one with mostly
 unquantified items and refs only downward finds none.
 
+The rendered-answer vocabulary — :func:`predictive_answer`, :func:`gated_answer`,
+:data:`DECLINED`, :data:`REFUSED` — lives here and the parity tests borrow it,
+so how an engine is entered is written once.
+
     uv run python -m tools.fuzz_census run OUT.json [--variants B,D,E] [--seeds 1,2,3]
     uv run python -m tools.fuzz_census compare BASE.json HEAD.json
 
@@ -22,7 +26,7 @@ import itertools
 import json
 import random
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import NamedTuple
 
 from lexic.compile import CompiledGrammar, compile_text
@@ -136,8 +140,28 @@ def _short(text: str) -> str:
     return hashlib.blake2b(text.encode(), digest_size=6).hexdigest()
 
 
-def _gated(compiled: CompiledGrammar, product: ModelProduct, text: str) -> str:
-    """Earley's answer, rendered."""
+def predictive_answer(
+    compiled: CompiledGrammar, product: ModelProduct, text: str
+) -> str:
+    """The predictive engine's answer, rendered.
+
+    A ``PdaFail`` is a **decline**, not an answer: the composed entry falls
+    through to the gated engine, so a decline beside a gated refusal is *both
+    refusing*. Any other exception propagates — the caller decides whether it
+    is a finding or a failure.
+
+    :returns: The model's ``repr``, :data:`DECLINED` or :data:`REFUSED`.
+    """
+    try:
+        return repr(pda_model(product.pda, text, compiled.product.executor))
+    except PdaFail:
+        return DECLINED
+    except UnsupportedConstructError:
+        return REFUSED
+
+
+def gated_answer(compiled: CompiledGrammar, product: ModelProduct, text: str) -> str:
+    """Earley's answer, rendered: the model's ``repr`` or :data:`REFUSED`."""
     try:
         return repr(
             earley_model(
@@ -146,6 +170,17 @@ def _gated(compiled: CompiledGrammar, product: ModelProduct, text: str) -> str:
         )
     except UnsupportedConstructError:
         return REFUSED
+
+
+def _or_error(
+    answer: Callable[[CompiledGrammar, ModelProduct, str], str],
+    compiled: CompiledGrammar,
+    product: ModelProduct,
+    text: str,
+) -> str:
+    """One engine's rendered answer, a ``LexicError`` as an :data:`ERROR` one."""
+    try:
+        return answer(compiled, product, text)
     except LexicError as exc:
         return f"{ERROR}{type(exc).__name__}"
 
@@ -154,15 +189,9 @@ def classify(compiled: CompiledGrammar, product: ModelProduct, text: str) -> Ans
     """Ask both engines about ``text``; a predictive :data:`CRASHES` exception is
     the census's ``CRASH:<type>``, and any other ``LexicError`` an
     :data:`ERROR` answer :func:`kind` reads."""
-    gated = _gated(compiled, product, text)
+    gated = _or_error(gated_answer, compiled, product, text)
     try:
-        predictive = repr(pda_model(product.pda, text, compiled.product.executor))
-    except PdaFail:
-        predictive = DECLINED
-    except UnsupportedConstructError:
-        predictive = REFUSED
-    except LexicError as exc:
-        predictive = f"{ERROR}{type(exc).__name__}"
+        predictive = _or_error(predictive_answer, compiled, product, text)
     except CRASHES as exc:
         return Answer(f"CRASH:{type(exc).__name__}", _short(gated), "")
     return Answer(kind(predictive, gated), _short(gated), _short(predictive))
