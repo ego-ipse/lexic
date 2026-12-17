@@ -41,7 +41,8 @@ def accept_item(kern: Kernel) -> int:
     Computed on read from the final column rather than stored — one fewer
     per-parse slot, and only read a handful of times after a full run (the
     island path reads its completion off :func:`longest_start_completion` instead,
-    never this).
+    never this). It stops at the first item rather than reading the column
+    through :func:`start_items`, which reads all of it.
     """
     accepts = kern.tables.decode.accept_codes
     pk = kern.tables.packing
@@ -73,20 +74,14 @@ def accept_handles(kern: Kernel) -> list[int]:
 
 
 def start_handles(kern: Kernel, end: int) -> list[int]:
-    """Every completion of the start symbol from origin 0 to column ``end``,
-    as packed handles, in chart order.
+    """:func:`start_items` at column ``end``, as packed handles.
 
     :func:`accept_handles` at the input's end. Short of it, the productions an
     island's kept end completes through: the island's window runs past that
     end, so the whole-input readout never sees them.
     """
-    accepts = kern.tables.decode.accept_codes
-    bits, mask = kern.tables.packing.bits, kern.tables.packing.mask
-    return [
-        (it << bits) | end
-        for it in kern.cols[end]
-        if it >> bits in accepts and it & mask == 0
-    ]
+    bits = kern.tables.packing.bits
+    return [(item << bits) | end for item in start_items(kern, end)]
 
 
 def accept_items(kern: Kernel) -> list[int]:
@@ -98,11 +93,17 @@ def accept_items(kern: Kernel) -> list[int]:
 
     :returns: The accepting items, in chart order (empty on no parse).
     """
+    return start_items(kern, len(kern.text))
+
+
+def start_items(kern: Kernel, end: int) -> list[int]:
+    """Every completed start item from origin 0 in column ``end``.
+
+    :returns: The accepting items, in chart order (empty where none ends there).
+    """
     accepts = kern.tables.decode.accept_codes
-    pk = kern.tables.packing
-    bits, mask = pk.bits, pk.mask
-    n = len(kern.text)
-    return [it for it in kern.cols[n] if it >> bits in accepts and it & mask == 0]
+    bits, mask = kern.tables.packing.bits, kern.tables.packing.mask
+    return [it for it in kern.cols[end] if it >> bits in accepts and it & mask == 0]
 
 
 def longest_start_completion(kern: Kernel) -> tuple[int, int] | None:

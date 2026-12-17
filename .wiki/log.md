@@ -1,5 +1,13 @@
 # Log
 
+## A many-production root is compared at its own end (2026-12-17)
+
+`decisions.md` gains the entry: `_sibling_roots` reads the start symbol's
+other productions at the handle's own end, so an island compares every
+production completing at its kept end. `readout.start_items` is the one column
+reader; `accept_items` and `start_handles` read through it. `accept_item` keeps
+its own loop because it stops at the first item.
+
 ## A greedy split meeting a follower's FIRST is attempted (2026-11-06)
 
 `decisions.md` gains the entry: a GREEDY_SPLIT loop whose iteration can fail

@@ -65,6 +65,16 @@ Family 0 needs no guard: the first family recorded for a key can only
 reference completions recorded strictly earlier, so the default walk is
 acyclic by causality.
 
+**A many-production root is compared at its own end.** Sibling productions
+of the start symbol live in other accepting items, which no walk down from
+one of them reaches, so `_sibling_roots` reads them off the chart: every
+origin-0 start item in the HANDLE's end column (`readout.start_items`, packed
+by `start_handles`), never only the whole input's. An island's window runs
+past its kept end whenever the island can derive its own continuation, and a
+whole-input-only read compared none of its productions there:
+`root ::= z ";"` / `z ::= z "a" | p | q | ";"` / `p ::= "a"` / `q ::= "a"`
+over `a;` spliced `Q('a')` where Earley refuses.
+
 **The forest already records where to look.** A key packing more than one family
 IS an ambiguity point (Scott 2008), so the question is answered by a walk rather
 than by enumerating derivations and hoping the interesting one comes early. One
