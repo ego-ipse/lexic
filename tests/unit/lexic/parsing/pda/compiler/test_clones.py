@@ -460,6 +460,22 @@ def test_hand_grammar_empty_alternation_arm_becomes_the_default_not_a_gated_arm(
     assert opt.default == ()
 
 
+def test_an_attempted_empty_deriving_arm_is_admitted_on_the_soft_continuation():
+    """``x``'s arms overlap on ``a`` and both derive the empty string, so ``x``
+    attempts. Its hard continuation skips the nullable ``"b"*`` and holds ``c``
+    alone; the arms' empty derivations stand before ``b`` too, so each arm is
+    admitted there, not only the default that holds the last of them.
+    """
+    specs = specs_from_text(
+        'root ::= x "b"* "c"\nx ::= z* | y?\ny ::= "a" "d"\nz ::= "a"\n'
+    )
+    x = sole_clone(specs, "x")
+    assert x.attempt_follow is not None
+    assert x.default is not None
+    assert [arm.first.has("b") for arm in x.arms] == [True, True]
+    assert all(arm.first.has("c") for arm in x.arms)
+
+
 # ── island_tables memoisation ────────────────────────────────────────────
 
 

@@ -8,6 +8,12 @@ no arm's FIRST admits the next character, as at the end of ``a`` under
 admitted wherever its continuation can follow, so the attempt runs both and the
 gated engine answers. ``;`` under the second grammar is the same choice between
 ``x``'s two empty-deriving arms.
+
+Where the arm's empty derivation can stand is the rule's SOFT continuation, not
+its hard one: the hard continuation skips nullable followers, so under
+``root ::= x "b"* "c"`` it holds ``c`` alone, and at the ``b`` of ``bc`` the
+default was again the attempt's only entry. ``;`` under ``root ::= x? ";"?``,
+whose hard continuation is the end of input, is the same miss.
 """
 
 from __future__ import annotations
@@ -27,6 +33,14 @@ CASES = {
     "x-after-the-separator": (
         'root ::= y* | y? ";"+ x | "a"\nx ::= z z | [a;]* "ab"? "b"?\n'
         'y ::= z*\nz ::= "b"+ | [ab] | "a"* "a"*\n',
+        ";",
+    ),
+    "x-before-a-skipped-loop": (
+        'root ::= x "b"* "c"\nx ::= z* | y?\ny ::= "a" "d"\nz ::= "a"\n',
+        "bc",
+    ),
+    "x-before-an-optional-follower": (
+        'root ::= x? ";"?\nx ::= z* | y?\ny ::= "a" "d"\nz ::= "a"\n',
         ";",
     ),
 }

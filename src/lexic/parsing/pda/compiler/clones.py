@@ -286,7 +286,7 @@ def _spec_alternation(d: IrSelf, n: IrSelf, nc: Sequence[IrSelf]) -> ItemSpec:
     follow = attempt[1].union(eff) if attempt is not None else None
     compiler.runs.push()
     arms, default, _ = compiler.compile_arms(
-        cast(IrAlternation, n), eff, ArmGates(windows, peeks), order
+        cast(IrAlternation, n), eff, ArmGates(windows, peeks), order, follow
     )
     compiler.runs.pop()
     return ItemSpec(GRP, GroupSpec(arms, default, follow), ctx.lo, ctx.hi, ctx.gate)
@@ -424,11 +424,11 @@ class PdaCompiler(IrLeaf[IrSelf, IrSelf]):
         tax = self.analysis.taxonomy
         attempt = tax.attempts.get(name)
         if attempt is not None:
+            follow = self.analysis.follow[name]
             arms, default, struct = self.compile_arms(
-                rule.body, tail, order=attempt.order
+                rule.body, tail, order=attempt.order, follow=follow
             )
-            follow = self.analysis.follow[name] if len(arms) > 1 else None
-            return arms, default, struct, follow
+            return arms, default, struct, follow if len(arms) > 1 else None
         arms, default, struct = self.compile_arms(
             rule.body,
             tail,
@@ -478,6 +478,7 @@ class PdaCompiler(IrLeaf[IrSelf, IrSelf]):
         tail: CharSet,
         gates: ArmGates = ArmGates(),
         order: tuple[int, ...] | None = None,
+        follow: CharSet | None = None,
     ) -> tuple[tuple[ArmSpec, ...], tuple[ItemSpec, ...] | None, ScanGate | None]:
         """Compile the arms of a rule body or inline group against ``tail``.
 
@@ -491,9 +492,9 @@ class PdaCompiler(IrLeaf[IrSelf, IrSelf]):
         here against the nullable default arm the compiler actually picks.
 
         With ``order`` (an ATTEMPT rule's ``AttemptSpec.order``) the arms are
-        emitted in attempt order rather than authored order, and the
-        overlap-without-gate raise is skipped — overlapping FIRSTs are the
-        attempt case, tried in order by the runtime rather than selected.
+        emitted in attempt order, an empty-deriving arm admitted on ``follow``
+        too, and the overlap-without-gate raise is skipped — overlapping FIRSTs
+        are the attempt case, tried in order by the runtime rather than selected.
 
         :returns: ``(gated arms, default specs | None, struct-arm ScanGate | None)``.
         :raises UnsupportedConstructError: When gated arms' FIRSTs overlap with
@@ -506,18 +507,17 @@ class PdaCompiler(IrLeaf[IrSelf, IrSelf]):
         arms: list[ArmSpec] = []
         default: tuple[ItemSpec, ...] | None = None
         default_idx: int | None = None
-        for idx, arm in (
+        for idx, items in (
             enumerate(node) if order is None else ((i, node[i]) for i in order)
         ):
-            items = arm
             specs = self._compile_seq(items, tail)
             first = self.analysis.seq_first(items)
             if all(self.analysis.item_nullable(i) for i in items):
                 default = specs
                 default_idx = idx
-                # An attempted arm's empty derivation is tried where its tail may follow.
+                # Its empty derivation is tried where the soft continuation may follow.
                 if order is not None and not first.is_empty():
-                    first = first.union(tail)
+                    first = first.union(tail if follow is None else follow.union(tail))
             if not first.is_empty():
                 arms.append(
                     ArmSpec(
