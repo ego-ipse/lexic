@@ -1733,7 +1733,15 @@ back. `doc ::= sec+ tail?` with `sec ::= part* sepr` and `part ::= [a;]` gates
 `sec+` by skipping a whole `part*` run and peeking for the separator; under a
 decider that keeps the shortest first slot, `;;` is two sections, and the
 skip eats the second section's separator. Leftmost-longest carves the run as
-the skip does, so for it the gate stands.
+the skip does only where the run it skips whole is the run its first slot
+takes: the gate is refused where the take set overlaps the FIRST of the run's
+roots (`structured._scan_from`, `_run_first`), because a take can then begin
+at the cursor, or inside the run after a shorter noise prefix, and the peek
+past the whole run misses it (`root ::= x? z? "b"`, `x ::= "a" | z "c"`,
+`z ::= "a"` on `ab` built `Z('a')` where the first slot takes `x`). SECTIONS
+itself gives up its gate under that condition — its take `;` is a character
+`part` starts with — and keeps every answer: its loop falls to the attempt
+tier, EQUAL 120 and DECLINED_REFUSED 6 over the words of `a`/`;` up to six.
 
 ## A boundary's two parses are ranked as Earley ranks them
 

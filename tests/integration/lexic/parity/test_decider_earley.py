@@ -134,8 +134,11 @@ SECTIONS = (
     'sepr ::= ";"\n'
 )
 """Under a shortest decider ``;;`` is two sections, each an empty ``part*`` and
-its separator. Leftmost-longest gates ``sec+`` by skipping a whole ``part*``
-run and peeking for the separator, which eats the second ``;``."""
+its separator. Leftmost-longest once gated ``sec+`` by skipping a whole
+``part*`` run and peeking for the separator, which eats the second ``;``; the
+skip gate is refused now, because the take ``;`` is a character the skipped
+run itself starts with, and the grammar's answers are unchanged (EQUAL 120,
+DECLINED_REFUSED 6, WRONG 0 over every word of ``a``/``;`` up to six)."""
 
 
 def _scans(tables: PdaTables) -> bool:
@@ -149,13 +152,14 @@ def _scans(tables: PdaTables) -> bool:
 
 
 def test_a_scan_gate_is_a_conflict_for_a_decider_that_does_not_grant_it() -> None:
-    """The program compiled for the shortest decider's grants carries no scan
-    gate, so the predictive parse refuses rather than read ``part*`` the
-    leftmost-longest way; the public parse is the gated engine's model."""
+    """Neither program carries a scan gate: leftmost-longest's is refused
+    because the take meets the run's FIRST, the shortest decider's because it
+    grants no skip. The predictive parse refuses rather than read ``part*``
+    the leftmost-longest way; the public parse is the gated engine's model."""
     decide = Shortest(frozenset())
     compiled = compile_text(SECTIONS, cache_key="shortest-sections")
     program = decider_program(compiled, decide)
-    assert _scans(prod(compiled).pda)
+    assert not _scans(prod(compiled).pda)
     assert not _scans(program)
     with pytest.raises(PdaFail):
         pda_model(program, ";;", compiled.executor, config=ParseConfig(decide=decide))

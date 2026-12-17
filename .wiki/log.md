@@ -3067,3 +3067,8 @@ over the winner's span.
 
 `decisions.md`'s live-set entry: `_relieved` repeats while the set is past
 `SET_MAX` and a crowded place remains.
+
+## A skip gate whose take meets the run's FIRST is refused (2026-12-17)
+
+`decisions.md`'s scan-gate entry: the condition `_scan_from` refuses on, the
+witness, and SECTIONS as the gate given up with its answers kept.
