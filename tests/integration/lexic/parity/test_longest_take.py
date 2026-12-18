@@ -26,7 +26,7 @@ from lexic.exceptions import LexicError
 from lexic.parsing.pda.runtime import matchers
 from lexic.parsing.pda.runtime.kernel.kernel import PdaKernel
 from lexic.parsing.products import earley_model
-from tests.parity_helpers import DECLINED, answers
+from tests.parity_helpers import DECLINED, REFUSED, answers
 from tests.unit.lexic.parsing.parsing_helpers import prod
 from tools.benchmark.cases.grammars import BENCHES
 
@@ -74,6 +74,10 @@ PART_OPTIONAL = (
 )
 """``part``'s second arm holds an inline group, so its sub runs framed rather
 than as a checked leaf: a miss there must ask the island too."""
+TAKEN_AND_ATTEMPTED = 'root ::= "a" z | z* "b"+\nz ::= ";" [ab]* | "a" "b"?\n'
+"""``z`` is taken longest and attempted: its ``"b"?`` meets the ``"b"+`` after
+``z*``. At ``a;b`` root's second arm reads ``z('a') z(';') 'b'``, and its
+first ``'a' z(';b')``."""
 
 
 def _island_owner() -> type:
@@ -235,8 +239,14 @@ def test_a_greedy_exact_rule_keeps_its_answer(text: str, islands: Counter[str]) 
 
 @pytest.mark.parametrize(
     ("source", "alphabet"),
-    [(PART, "a;"), (SECTION, "a;!"), (PART_GROUP, "a;"), (PART_OPTIONAL, "ab;")],
-    ids=["part", "section", "part-group", "part-optional"],
+    [
+        (PART, "a;"),
+        (SECTION, "a;!"),
+        (PART_GROUP, "a;"),
+        (PART_OPTIONAL, "ab;"),
+        (TAKEN_AND_ATTEMPTED, "ab;"),
+    ],
+    ids=["part", "section", "part-group", "part-optional", "taken-and-attempted"],
 )
 def test_no_short_document_gets_a_wrong_model(source: str, alphabet: str) -> None:
     """Every document of four characters or fewer: the predictive path answers
@@ -261,3 +271,34 @@ def test_an_islands_two_ends_are_ranked_by_the_parse_not_the_island() -> None:
     predictive, gated = answers(HOOK, "hook", "aab")
     assert predictive == gated == "Doc(C(T('a'), Tl('ab')), '')"
     assert predictive != "Doc(C(T('aa')), 'b')"
+
+
+@pytest.mark.parametrize("text", ["a;b", "a;ab", "a;bb"])
+def test_an_attempted_take_checks_its_span_inside_a_rival_arm(
+    text: str, islands: Counter[str]
+) -> None:
+    """Inside root's second arm, the ``z`` entry admitted at ``;`` carries
+    ``z``'s take: its span holds a ``b`` that ``"b"+`` may need, so the island
+    is asked, the rival arm lives, and the two readings are refused rather
+    than the first committed as ``'a' z(';b')``."""
+    predictive, gated = answers(TAKEN_AND_ATTEMPTED, "taken-attempted", text)
+    assert gated == REFUSED
+    assert predictive == DECLINED
+    assert islands["z"] >= 1
+
+
+@pytest.mark.parametrize(
+    ("text", "model"),
+    [
+        (";b", "RootArm2((Z(';'),), 'b')"),
+        ("a;;b", "RootArm2((Z('a'), Z(';'), Z(';')), 'b')"),
+    ],
+)
+def test_an_attempted_take_answers_through_its_island(
+    text: str, model: str, islands: Counter[str]
+) -> None:
+    """Where only root's second arm derives the text, ``z``'s island ends it
+    short of the ``b`` and the predictive path answers Earley's model."""
+    predictive, gated = answers(TAKEN_AND_ATTEMPTED, "taken-attempted", text)
+    assert predictive == gated == model
+    assert islands["z"] >= 1

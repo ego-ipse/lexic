@@ -19,6 +19,7 @@ from lexic.parsing.pda.compiler.program.flatten import (
     FlatClone,
     PdaProgram,
     WideSelect,
+    can_nest,
     clone_arms,
     mark_sub_roots,
 )
@@ -509,11 +510,12 @@ def _attempt_entries(
         sub = _attempt_sub(clone)
         sub.selectors = ((chars, negated, arm),)
         sub.default = None
-        if take is not None and take.steals:
-            # A sole admitted arm is entered as this sub, not attempted. One
-            # of terminals matches as a leaf on the path that checks its span;
-            # any other runs framed, and a sub-run it roots that misses asks
-            # the island (`Attempting._attempt_run`).
+        if take is not None:
+            # A sole admitted arm is entered as this sub, not attempted, and
+            # every arm runs as one in a sub-run. One of terminals matches as
+            # a leaf on the path that checks its span, stealing or not; any
+            # other runs framed, and where the rule steals a sub-run it roots
+            # that misses asks the island (`Attempting._attempt_run`).
             sub.leaf = _checked_arm(clone, arm)
             sub.longest = take
         window = (
@@ -657,4 +659,5 @@ def flatten_program(
     start: FlatClone | IslandRef = (
         shells[start_key] if isinstance(start_key, CloneKey) else start_key
     )
-    return PdaProgram(start)
+    nests = isinstance(start, FlatClone) and can_nest(list(shells.values()))
+    return PdaProgram(start, nests=nests)
