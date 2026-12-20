@@ -34,6 +34,7 @@ from lexic.parsing.pda.core.loopback import Loopback
 from lexic.parsing.pda.runtime.admission import Floor, Side, composes
 from lexic.parsing.pda.runtime.build import Frame
 from lexic.parsing.pda.runtime.kernel.deferral.parks import (
+    DEFERRING_SLOTS,
     Park,
     ParkMemo,
     Snapshot,
@@ -52,10 +53,11 @@ from lexic.parsing.pda.runtime.kernel.deferral.resume import (
     Reentered,
     Resuming,
 )
+from lexic.parsing.pda.runtime.kernel.driver import PdaKernel
 from lexic.parsing.pda.runtime.kernel.verdicts.floors import PENDING, UNSEEN, next_stop
 from lexic.parsing.pda.runtime.kernel.verdicts.liveset import Level, Split, Strand
 
-__all__ = ["Deferring"]
+__all__ = ["Deferring", "DeferringKernel", "DeferringNestingKernel"]
 
 type Where = tuple[bool, int, int]
 """An owner: whether it is an attempted iteration, its frame's depth, its item."""
@@ -668,3 +670,18 @@ class Deferring[Carry](Resuming[Carry]):
             ):
                 raise
             return False
+
+
+class DeferringKernel[M](Deferring[M]):
+    """The kernel of a program that defers a loop's stops, on a text that
+    holds a candidate stop."""
+
+    __slots__ = DEFERRING_SLOTS
+
+
+class DeferringNestingKernel[M](Deferring[M]):
+    """The deferring kernel of a program whose sub-runs nest past the
+    in-place depth: the counted drive, parking and resuming."""
+
+    __slots__ = DEFERRING_SLOTS
+    _sub_drive = PdaKernel.counted_drive

@@ -7,15 +7,18 @@ deferring kernel's chain lives in the modules below it, over the driver.
 from __future__ import annotations
 
 from lexic.parsing.pda.runtime.kernel import deferral
-from lexic.parsing.pda.runtime.kernel.deferral.deferring import Deferring
-from lexic.parsing.pda.runtime.kernel.deferral.parks import DEFERRING_SLOTS
-from lexic.parsing.pda.runtime.kernel.deferral.resume import Resuming
-from lexic.parsing.pda.runtime.kernel.driver import PdaKernel
-from lexic.parsing.pda.runtime.kernel.kernel import (
+from lexic.parsing.pda.runtime.kernel.deferral.deferring import (
+    Deferring,
     DeferringKernel,
     DeferringNestingKernel,
 )
-from lexic.parsing.trace import WatchedDeferringKernel, WatchedDeferringNestingKernel
+from lexic.parsing.pda.runtime.kernel.deferral.parks import DEFERRING_SLOTS
+from lexic.parsing.pda.runtime.kernel.deferral.resume import Resuming
+from lexic.parsing.pda.runtime.kernel.driver import PdaKernel
+from lexic.parsing.trace_deferral import (
+    WatchedDeferringKernel,
+    WatchedDeferringNestingKernel,
+)
 
 
 def test_the_package_declares_no_surface_of_its_own() -> None:

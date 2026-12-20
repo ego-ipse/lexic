@@ -39,6 +39,7 @@ complete without instrumenting it.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from importlib import import_module
 from typing import ClassVar, Self
 
 from lexic.ir import IrNamedTuple, IrSeq, IrSpan
@@ -51,8 +52,6 @@ from lexic.parsing.pda.compiler.tables import PdaTables
 from lexic.parsing.pda.core.errors import PdaFail
 from lexic.parsing.pda.runtime.admission import Side
 from lexic.parsing.pda.runtime.build import Frame
-from lexic.parsing.pda.runtime.kernel.deferral.deferring import Deferring
-from lexic.parsing.pda.runtime.kernel.deferral.parks import DEFERRING_SLOTS
 from lexic.parsing.pda.runtime.kernel.kernel import (
     KernelFamily,
     NestingKernel,
@@ -71,12 +70,11 @@ __all__ = [
     "WATCHED",
     "Trace",
     "TraceEvent",
-    "WatchedDeferringKernel",
-    "WatchedDeferringNestingKernel",
     "WatchedKernel",
     "WatchedNestingKernel",
     "WatchedRun",
     "watch",
+    "watched_deferring",
 ]
 
 SCAN, PROBE, ROLLBACK, GATE = "scan", "probe", "rollback", "gate"
@@ -323,26 +321,14 @@ class WatchedNestingKernel[M](WatchedKernel[M], NestingKernel[M]):
     __slots__ = ()
 
 
-class WatchedDeferringKernel[M](WatchedKernel[M], Deferring[M]):
-    """The watched kernel of a deferring parse: the same account, of a drive
-    that parks and resumes, so a watched run answers as the unwatched one."""
-
-    __slots__ = DEFERRING_SLOTS
-
-
-class WatchedDeferringNestingKernel[M](WatchedKernel[M], Deferring[M]):
-    """The watched deferring kernel of a program whose sub-runs nest past the
-    in-place depth: the same account, of the counted drive."""
-
-    __slots__ = DEFERRING_SLOTS
-    _sub_drive = PdaKernel.counted_drive
+def watched_deferring() -> tuple[type[WatchedKernel], type[WatchedKernel]]:
+    """The watched deferring pair (:mod:`~lexic.parsing.trace_deferral`)."""
+    home = import_module("lexic.parsing.trace_deferral")
+    return home.WatchedDeferringKernel, home.WatchedDeferringNestingKernel
 
 
 WATCHED: KernelFamily[WatchedKernel] = KernelFamily(
-    WatchedKernel,
-    WatchedNestingKernel,
-    WatchedDeferringKernel,
-    WatchedDeferringNestingKernel,
+    WatchedKernel, WatchedNestingKernel, watched_deferring
 )
 """The watched kernels, picked as the unwatched ones are."""
 

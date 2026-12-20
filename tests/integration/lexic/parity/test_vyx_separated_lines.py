@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import pytest
 
-from lexic.parsing.pda.runtime.kernel.kernel import KERNELS, DeferringKernel, kernel_for
+from lexic.parsing.pda.runtime.kernel.deferral.deferring import DeferringKernel
+from lexic.parsing.pda.runtime.kernel.kernel import KERNELS, kernel_for
 from tests.integration.lexic.parity.pda_parity_helpers import (
     VYX_VIEWS,
     pda_and_earley,

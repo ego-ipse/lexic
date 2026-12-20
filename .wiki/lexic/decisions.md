@@ -1305,7 +1305,10 @@ audit's and a span check's die with it); a park whose control state has died
 at every cut is dead at its take, and a drained state proven dead once is a
 lookup for the next cut that drains to it. The kernel family is four — plain,
 nesting, deferring, deferring-nesting — the two deferring kernels one class
-apart by the counted drive, and the plain kernel carries none of the
+apart by the counted drive, imported on the first parse that defers (the family
+holds a loader, not the classes): a process whose programs defer nothing
+never loads the deferral, whose code would otherwise sit live in every parse's
+heap and move where the collector fires, and the plain kernel carries none of the
 deferral's tests: its span match, iteration settle and attempt loop are the
 base's, bytecode-identical to a kernel without the deferral. The deferring
 kernel's per-span and per-iteration work sits in its own overrides of the

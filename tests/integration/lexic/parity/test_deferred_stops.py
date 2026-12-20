@@ -23,15 +23,18 @@ from lexic.parsing import trace
 from lexic.parsing.pda.compiler.program.flatten import FlatClone, all_clones, clone_arms
 from lexic.parsing.pda.core.errors import PdaFail, ProbeFork
 from lexic.parsing.pda.runtime.kernel import decisions
-from lexic.parsing.pda.runtime.kernel.kernel import (
-    KERNELS,
+from lexic.parsing.pda.runtime.kernel.deferral.deferring import (
     DeferringKernel,
     DeferringNestingKernel,
+)
+from lexic.parsing.pda.runtime.kernel.kernel import (
+    KERNELS,
     PdaKernel,
     kernel_for,
     pda_model,
 )
 from lexic.parsing.products import ModelProduct, earley_model, model_product
+from lexic.parsing.trace_deferral import WatchedDeferringKernel
 from tests.integration.lexic.parity.pda_parity_helpers import vyx_view
 from tests.unit.lexic.parsing.pda.runtime.kernel.deferral.deferral_support import (
     built,
@@ -295,9 +298,9 @@ def test_a_watched_deferred_run_answers_as_the_unwatched(
 
     monkeypatch.setattr(trace, "kernel_for", choosing)
     run = trace.watch(product.pda, text, executor, cap=16)
-    assert chosen == [trace.WatchedDeferringKernel]
+    assert chosen == [WatchedDeferringKernel]
     assert run.derived
-    watched_model = trace.WatchedDeferringKernel(product.pda, text, executor).run()
+    watched_model = WatchedDeferringKernel(product.pda, text, executor).run()
     assert watched_model == pda_model(product.pda, text, executor)
 
 

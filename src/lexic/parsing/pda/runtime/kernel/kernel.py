@@ -20,6 +20,8 @@ it and retries on the full engine, which owns the user-facing diagnostics.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from importlib import import_module
 from typing import NamedTuple
 
 from lexic.parsing.earley.kernel.forest.support.ambiguity import (
@@ -28,57 +30,45 @@ from lexic.parsing.earley.kernel.forest.support.ambiguity import (
 )
 from lexic.parsing.pda.compiler.tables import PdaTables
 from lexic.parsing.pda.core.errors import PdaFail
-from lexic.parsing.pda.runtime.kernel.deferral.deferring import Deferring
-from lexic.parsing.pda.runtime.kernel.deferral.parks import DEFERRING_SLOTS
 from lexic.parsing.pda.runtime.kernel.driver import NestingKernel, PdaKernel
 from lexic.parsing.product import ProductExecutor
 
 __all__ = [
     "KERNELS",
-    "DeferringKernel",
-    "DeferringNestingKernel",
     "KernelFamily",
     "NestingKernel",
     "PdaFail",
     "PdaKernel",
+    "deferring_kernels",
     "kernel_for",
     "pda_model",
 ]
 
 
-class DeferringKernel[M](Deferring[M]):
-    """The kernel of a program that defers a loop's stops, on a text that
-    holds a candidate stop (:class:`~.deferral.deferring.Deferring`)."""
-
-    __slots__ = DEFERRING_SLOTS
-
-
-class DeferringNestingKernel[M](Deferring[M]):
-    """The deferring kernel of a program whose sub-runs nest past the
-    in-place depth: the counted drive, parking and resuming."""
-
-    __slots__ = DEFERRING_SLOTS
-    _sub_drive = PdaKernel.counted_drive
-
-
 class KernelFamily[K](NamedTuple):
-    """The four kernels a parse picks among — one family for the plain
+    """The kernels a parse picks among — one family for the plain
     kernels, one for the watched ones.
 
     :ivar plain: The kernel of a program that neither nests nor defers.
     :ivar nesting: Its counted variant (:attr:`PdaProgram.nests`).
-    :ivar deferring: The kernel of a deferring program on a deferring text.
-    :ivar deferring_nesting: Its counted variant.
+    :ivar deferring: The deferring kernel and its counted variant, imported
+        on the first parse that defers: a process whose programs defer nothing
+        never loads the deferral, so its code is not in that process's heap.
     """
 
     plain: type[K]
     nesting: type[K]
-    deferring: type[K]
-    deferring_nesting: type[K]
+    deferring: Callable[[], tuple[type[K], type[K]]]
+
+
+def deferring_kernels() -> tuple[type[PdaKernel], type[PdaKernel]]:
+    """The unwatched deferring pair (:mod:`~.deferral.deferring`)."""
+    home = import_module("lexic.parsing.pda.runtime.kernel.deferral.deferring")
+    return home.DeferringKernel, home.DeferringNestingKernel
 
 
 KERNELS: KernelFamily[PdaKernel] = KernelFamily(
-    PdaKernel, NestingKernel, DeferringKernel, DeferringNestingKernel
+    PdaKernel, NestingKernel, deferring_kernels
 )
 """The unwatched kernels."""
 
@@ -91,7 +81,8 @@ def kernel_for[K](tables: PdaTables, text: str, family: KernelFamily[K]) -> type
     program = tables.program
     deferral = program.deferral
     if deferral is not None and deferral.positions(text):
-        return family.deferring_nesting if program.nests else family.deferring
+        deferring, deferring_nesting = family.deferring()
+        return deferring_nesting if program.nests else deferring
     return family.nesting if program.nests else family.plain
 
 

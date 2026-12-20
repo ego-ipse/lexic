@@ -248,6 +248,7 @@ src/lexic/
     lift.py                        The optional-nullable lift — one engine-ambiguity policy over a grammar
     products.py                    The model product entry — PDA-first with Earley completion
     trace.py                       The watched run — what the predictive kernel DID, as an ordered event stream
+    trace_deferral.py              The watched deferring kernels — imported on the first watched parse that defers
     earley/
       __init__.py                  The Earley engine (SPPF, Scott 2008) over IrAst-shaped grammars
       engine.py                    Earley orchestration — the IR-native façade over the compiled kernel

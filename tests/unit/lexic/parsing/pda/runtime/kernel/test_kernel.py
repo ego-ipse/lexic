@@ -26,7 +26,10 @@ input shape the PDA's stop-gate still refuses rather than risk a wrong model —
 
 from __future__ import annotations
 
+import os
 import random
+import subprocess
+import sys
 from collections.abc import Callable
 from typing import cast
 
@@ -48,21 +51,24 @@ from lexic.parsing.pda.runtime import matchers as matchers_module
 from lexic.parsing.pda.runtime.kernel import driver as driver_module
 from lexic.parsing.pda.runtime.kernel import execution as execution_module
 from lexic.parsing.pda.runtime.kernel import kernel as kernel_module
-from lexic.parsing.pda.runtime.kernel.deferral.deferring import Deferring
-from lexic.parsing.pda.runtime.kernel.kernel import (
-    KERNELS,
+from lexic.parsing.pda.runtime.kernel.deferral.deferring import (
+    Deferring,
     DeferringKernel,
     DeferringNestingKernel,
+)
+from lexic.parsing.pda.runtime.kernel.kernel import (
+    KERNELS,
     KernelFamily,
     NestingKernel,
     PdaFail,
     PdaKernel,
+    deferring_kernels,
     kernel_for,
     pda_model,
 )
 from lexic.parsing.products import earley_model, model_product
-from lexic.parsing.trace import (
-    WATCHED,
+from lexic.parsing.trace import WATCHED, watched_deferring
+from lexic.parsing.trace_deferral import (
     WatchedDeferringKernel,
     WatchedDeferringNestingKernel,
 )
@@ -71,7 +77,7 @@ from tests.integration.lexic.parity.pda_parity_helpers import (
     deep_semantic,
     forced_engine,
 )
-from tests.paths import GROUND_TRUTH
+from tests.paths import GROUND_TRUTH, PROJECT_ROOT
 from tests.unit.lexic.parsing.pda.runtime.pda_runtime_helpers import (
     assert_parity,
     compiled_and_pda,
@@ -557,20 +563,17 @@ def test_the_parse_runs_the_kernel_it_picks(monkeypatch: pytest.MonkeyPatch) -> 
     )
 
 
-def test_the_unwatched_and_watched_families_name_the_same_four() -> None:
-    """One family shape for both, so ``kernel_for`` picks alike for each."""
-    assert KernelFamily._fields == (
-        "plain",
-        "nesting",
-        "deferring",
-        "deferring_nesting",
-    )
+def test_the_unwatched_and_watched_families_have_one_shape() -> None:
+    """One family shape for both, so ``kernel_for`` picks alike for each: the
+    plain and nesting kernels, and a loader for the deferring pair."""
+    assert KernelFamily._fields == ("plain", "nesting", "deferring")
     assert KERNELS._fields == WATCHED._fields == KernelFamily._fields
-    assert tuple(KERNELS) == (
-        PdaKernel,
-        NestingKernel,
-        DeferringKernel,
-        DeferringNestingKernel,
+    assert tuple(KERNELS) == (PdaKernel, NestingKernel, deferring_kernels)
+    assert WATCHED.deferring is watched_deferring
+    assert KERNELS.deferring() == (DeferringKernel, DeferringNestingKernel)
+    assert WATCHED.deferring() == (
+        WatchedDeferringKernel,
+        WatchedDeferringNestingKernel,
     )
 
 
@@ -579,13 +582,10 @@ def test_each_watched_kernel_is_its_unwatched_twins_kind() -> None:
     deferring ones subclass the deferring kernel's base, as their twins do."""
     assert issubclass(WATCHED.plain, KERNELS.plain)
     assert issubclass(WATCHED.nesting, KERNELS.nesting)
-    for unwatched, watched in (
-        (KERNELS.deferring, WATCHED.deferring),
-        (KERNELS.deferring_nesting, WATCHED.deferring_nesting),
+    for unwatched, watched in zip(
+        KERNELS.deferring(), WATCHED.deferring(), strict=True
     ):
         assert issubclass(unwatched, Deferring) and issubclass(watched, Deferring)
-    assert WATCHED.deferring is WatchedDeferringKernel
-    assert WATCHED.deferring_nesting is WatchedDeferringNestingKernel
 
 
 def _sub_drive(kernel: type) -> Callable[..., None]:
@@ -604,17 +604,18 @@ def test_every_kernel_of_a_nesting_program_drives_its_sub_runs_counted() -> None
     counted = vars(PdaKernel)["counted_drive"]
     plain = vars(PdaKernel)["_sub_drive"]
     for family in (KERNELS, WATCHED):
+        deferring, deferring_nesting = family.deferring()
         assert _sub_drive(family.nesting) is counted
-        assert _sub_drive(family.deferring_nesting) is counted
+        assert _sub_drive(deferring_nesting) is counted
         assert _sub_drive(family.plain) is plain
-        assert _sub_drive(family.deferring) is plain
+        assert _sub_drive(deferring) is plain
 
 
 def test_the_entry_module_reexports_the_drivers_kernels() -> None:
     """The entry is the import surface: the driver's classes are re-exported,
-    not redefined; it exports the family's four kernels, the family type and
-    its unwatched member, the failure, the pick and the parse, each under its
-    own name — and nothing else."""
+    not redefined; it exports the unwatched family's plain and nesting kernels
+    and its deferring loader, the family type and that family, the failure,
+    the pick and the parse, each under its own name — and nothing else."""
     assert kernel_module.PdaKernel is driver_module.PdaKernel
     assert kernel_module.NestingKernel is driver_module.NestingKernel
     exported = [getattr(kernel_module, name) for name in kernel_module.__all__]
@@ -623,3 +624,69 @@ def test_the_entry_module_reexports_the_drivers_kernels() -> None:
     assert {id(obj) for obj in exported} == {id(obj) for obj in surface}
     named = zip(kernel_module.__all__, exported, strict=True)
     assert all(getattr(obj, "__name__", name) == name for name, obj in named)
+
+
+LOADED = (
+    "lexic.parsing.pda.runtime.kernel.deferral.deferring",
+    "lexic.parsing.pda.runtime.kernel.deferral.parks",
+    "lexic.parsing.pda.runtime.kernel.deferral.resume",
+    "lexic.parsing.trace_deferral",
+)
+"""The deferral's runtime modules: the kernels, the parks and resumes they
+run on, and the kernels' watched twins."""
+
+_PARSE = """
+import sys
+from lexic.compile import compile_text
+from lexic.parsing.trace import watch
+from lexic.parsing.products import model_product
+source, text, watched = sys.argv[1], sys.argv[2], sys.argv[3] == "watched"
+compiled = compile_text(source, cache_key="lazy")
+compiled.parse(text, cores=1)
+if watched:
+    product = model_product(compiled.codegen_grammar, compiled.product)
+    watch(product.pda, text, compiled.product.executor)
+print(" ".join(str(name in sys.modules) for name in sys.argv[4:]))
+"""
+"""One parse in a fresh interpreter, watched or not, then which of the named
+modules it left resident: this process has imported them all already."""
+
+
+def _loaded(source: str, text: str, watched: bool) -> list[bool]:
+    """Whether each of :data:`LOADED` is resident after parsing ``text``."""
+    mode = "watched" if watched else "plain"
+    got = subprocess.run(
+        [sys.executable, "-c", _PARSE, source, text, mode, *LOADED],
+        capture_output=True,
+        text=True,
+        check=True,
+        env={**os.environ, "PYTHONPATH": f"{PROJECT_ROOT / 'src'}:{PROJECT_ROOT}"},
+    )
+    return [word == "True" for word in got.stdout.split()]
+
+
+@pytest.mark.parametrize("watched", [False, True], ids=["parse", "watched"])
+def test_a_process_that_defers_nothing_never_loads_the_deferral(watched: bool) -> None:
+    """A program with no deferred loop parses, watched or not, without the
+    deferring kernels or their watched twins ever imported."""
+    source = 'root ::= "<" [a-z]+ ">"\n'
+    assert _tables(source).program.deferral is None
+    assert _loaded(source, "<ab>", watched) == [False] * len(LOADED)
+
+
+def test_a_deferring_parse_loads_the_kernels_it_runs() -> None:
+    """A text holding a candidate stop loads the deferring kernels and the
+    parks and resumes they run on; watched, the watched twins too."""
+    assert _loaded(SEPARATED, "<a\\n1>", False) == [True, True, True, False]
+    assert _loaded(SEPARATED, "<a\\n1>", True) == [True] * len(LOADED)
+
+
+@pytest.mark.parametrize("watched", [False, True], ids=["parse", "watched"])
+def test_a_deferring_program_on_a_text_with_no_stop_never_loads_the_deferral(
+    watched: bool,
+) -> None:
+    """The program defers, but the text holds no candidate stop: the plain
+    kernel parses it, watched or not, and no deferral module is imported."""
+    deferral = _tables(SEPARATED).program.deferral
+    assert deferral is not None and not deferral.positions("<ab>")
+    assert _loaded(SEPARATED, "<ab>", watched) == [False] * len(LOADED)
