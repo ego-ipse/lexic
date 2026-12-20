@@ -810,7 +810,7 @@ def _refusal_parse(
     source: str,
     key: str,
     text: str,
-    follow: CharSet,
+    follow: CharSet | None,
     windows: tuple[Pref, ...] = (),
 ) -> Extent:
     """``island_parse`` of ``source``'s start rule at 0, under a continuation."""
@@ -861,18 +861,11 @@ def test_end_of_input_follows_only_where_the_continuation_holds_eof() -> None:
         _refusal_parse(_ONE_END, "dead-end-one", "a", CharSet.from_chars(""))
 
 
-@pytest.mark.parametrize(
-    ("follow", "goes_on"),
-    [(CharSet.from_chars(""), True), (CharSet.from_chars(";"), False), (None, True)],
-    ids=["eof-held", "eof-not-held", "no-evidence"],
-)
-def test_an_end_at_end_of_input_goes_on_only_where_eof_follows(
-    follow: CharSet | None, goes_on: bool
-) -> None:
-    """At the end of the input the one thing that can follow is the EOF
-    sentinel ``""``; with no continuation evidence, every end goes on."""
-    test = vars(islands)["_goes_on"]
-    assert test("xa", 1, 1, IslandPolicy(follow=follow)) is goes_on
+def test_with_no_continuation_evidence_a_lone_refusal_stands() -> None:
+    """With no continuation evidence every end may go on, so the refusal at
+    the island's one end stands — at the end of the input too."""
+    with pytest.raises(IslandRefusal):
+        _refusal_parse(_ONE_END, "dead-end-one", "a", None)
 
 
 def test_a_dead_refusing_longest_end_leaves_the_one_live_end() -> None:
