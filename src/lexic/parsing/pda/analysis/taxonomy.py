@@ -14,6 +14,7 @@ from lexic.exceptions import UnsupportedConstructError
 from lexic.ir import IrLeaf, IrSelf
 from lexic.parsing.pda.analysis.gates.greedy import GreedySpec
 from lexic.parsing.pda.core.charsets import CharSet
+from lexic.parsing.pda.core.loopback import Loopback
 from lexic.parsing.pda.core.scanner import ArmGate, ScanGate
 
 __all__ = ["AttemptSpec", "LoopMarks", "Taxonomy"]
@@ -166,10 +167,15 @@ class LoopMarks(NamedTuple):
         stored set is that check's evidence.
     :ivar run: ``id(item)`` of every loop decided where its run ends
         (:mod:`~lexic.parsing.pda.analysis.gates.ends.sites`) → its run class.
+    :ivar deferred: ``id(item)`` of every unexited stop-set loop that meets a
+        loopback → the :class:`~lexic.parsing.pda.core.loopback.Loopback` its
+        stops are deferred to: the loop runs longest where it is matched, and
+        the frame-level owner of its span parks the stops inside it.
     """
 
     attempt: dict[int, CharSet]
     run: dict[int, CharSet]
+    deferred: dict[int, Loopback]
 
 
 class Taxonomy(IrLeaf[IrSelf, IrSelf]):
@@ -234,7 +240,7 @@ class Taxonomy(IrLeaf[IrSelf, IrSelf]):
         self.demoted = {}
         self.marks = RuleMarks(set(), set(), {})
         self.attempts = {}
-        self.loops = LoopMarks({}, {})
+        self.loops = LoopMarks({}, {}, {})
         self.gates = _GateStore()
 
     @property

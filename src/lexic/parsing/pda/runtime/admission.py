@@ -15,7 +15,7 @@ from typing import Any, NamedTuple
 from lexic.exceptions import EngineInvariantError
 from lexic.ir import IrLeaf, IrSelf
 from lexic.parsing.earley.kernel.loop.kernel import Delegate
-from lexic.parsing.pda.compiler.program.flatten import FlatClone
+from lexic.parsing.pda.compiler.program.flatten import FlatArm, FlatClone
 from lexic.parsing.pda.compiler.program.opcodes import (
     BUILD_FOLD,
 )
@@ -33,6 +33,7 @@ __all__ = [
     "RouteLane",
     "Side",
     "control_signature",
+    "count_key",
     "KernelCaches",
     "admits",
     "composes",
@@ -512,7 +513,7 @@ def control_signature(stack: list[Frame], pos: int) -> tuple[Any, ...]:
     identity — the flat program is immutable and shared across every parse, so
     ``id`` is a stable key here rather than an accident of allocation.
 
-    The iteration count is normalised by :func:`_count_key`, and that is what
+    The iteration count is normalised by :func:`count_key`, and that is what
     makes convergence possible at all: the take side has taken one iteration
     the stop side has not, so their raw counts differ FOREVER and no two states
     would ever match.
@@ -524,7 +525,7 @@ def control_signature(stack: list[Frame], pos: int) -> tuple[Any, ...]:
             (
                 id(frame.arm),
                 frame.i,
-                _count_key(frame),
+                count_key(frame.arm, frame.i, frame.count, frame.clone),
                 id(frame.clone),
                 frame.span_start(),
             )
@@ -538,8 +539,10 @@ _COUNT_FREE = -1
 anything — past its mandatory floor with no ceiling to hit."""
 
 
-def _count_key(frame: Frame) -> int:
-    """A frame's iteration count, or :data:`_COUNT_FREE` when it cannot matter.
+def count_key(arm: FlatArm, i: int, count: int, clone: FlatClone) -> int:
+    """A frame's iteration count — at item ``i`` of ``arm``, ``count`` done,
+    building ``clone`` — or :data:`_COUNT_FREE` when it cannot matter. Over
+    the scalars rather than the frame, so a saved state is keyed as a live one.
 
     A count constrains the future only while it can still decide something: it
     is below the item's mandatory ``lo``, or the item has a ``hi`` to run into.
@@ -552,10 +555,6 @@ def _count_key(frame: Frame) -> int:
     its last loop and past it, so two sides differing there built different
     models and must not merge as one state.
     """
-    arm = frame.arm
-    i = frame.i
-    count = frame.count
-    clone = frame.clone
     if i + 1 >= arm.n and clone.mode == BUILD_FOLD and clone.n_items == 1:
         return count
     if i >= arm.n:

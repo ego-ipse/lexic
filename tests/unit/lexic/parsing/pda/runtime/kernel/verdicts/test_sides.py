@@ -25,9 +25,9 @@ from lexic.parsing.pda.core.errors import IslandRefusal, PdaFail, ProbeFork
 from lexic.parsing.pda.runtime.admission import Floor, Side
 from lexic.parsing.pda.runtime.build import Frame
 from lexic.parsing.pda.runtime.kernel.decisions import Attempting
-from lexic.parsing.pda.runtime.kernel.kernel import PdaKernel
+from lexic.parsing.pda.runtime.kernel.kernel import NestingKernel, PdaKernel
 from lexic.parsing.pda.runtime.kernel.verdicts import sides
-from lexic.parsing.pda.runtime.kernel.verdicts.floors import Floors
+from lexic.parsing.pda.runtime.kernel.verdicts.floors import SPANNED, Floors
 from lexic.parsing.pda.runtime.kernel.verdicts.liveset import LiveSet, Split
 from lexic.parsing.pda.runtime.kernel.verdicts.sides import (
     Sides,
@@ -37,6 +37,7 @@ from lexic.parsing.pda.runtime.kernel.verdicts.sides import (
     landing,
 )
 from tests import parity_helpers
+from tests.paths import GROUND_TRUTH
 from tests.unit.lexic.parsing.pda.runtime.flat_support import flat_arm, flat_clone
 from tests.unit.lexic.parsing.pda.runtime.kernel.verdicts.side_support import (
     ENTRY_AT_THE_START,
@@ -44,8 +45,11 @@ from tests.unit.lexic.parsing.pda.runtime.kernel.verdicts.side_support import (
     completed_side,
     live_kernel,
     meeting_tally,
+    span_tally,
 )
+from tests.unit.lexic.parsing.pda.runtime.pda_runtime_helpers import compiled_and_pda
 from tools.benchmark.cases.grammars import BENCHES
+from tools.fuzz_census import classify
 
 
 def _raise(why: BaseException) -> None:
@@ -176,9 +180,9 @@ def _floors_seen(compiled, text: str, monkeypatch) -> list[list[str]]:
         return "entry" if entry[3] is None else "audit"
 
     def recording(self, forked):
-        root, floors = real(self, forked)
+        root, floors, below = real(self, forked)
         seen.append([caller(f) for f in floors])
-        return root, floors
+        return root, floors, below
 
     monkeypatch.setattr(Sides, "_side_floors", recording)
     compiled.parse(text, cores=1)
@@ -228,9 +232,9 @@ def test_an_entry_the_run_started_settles_into_the_sides_own_root(
     roots: list[tuple[int, int]] = []
 
     def floors(self, forked):
-        root, found = real_floors(self, forked)
+        root, found, below = real_floors(self, forked)
         bottoms.extend(root is f[5][1] for f in found if f[0] == 0)
-        return root, found
+        return root, found, below
 
     def met(self, one, other):
         if not one.side[0]:  # completed readings meet on their roots
@@ -277,8 +281,9 @@ def _stacked(*frames: Frame[str], text: str = "x") -> PdaKernel:
     return kern
 
 
-def _floors_of(kern: PdaKernel) -> tuple[list[str], list[Floor]]:
-    """What :meth:`_side_floors` reads off ``kern``'s stack."""
+def _floors_of(kern: PdaKernel) -> tuple[list[str], list[Floor], bool]:
+    """What :meth:`_side_floors` reads off ``kern``'s stack, and whether the
+    floors a side inherits stand below them."""
     return vars(Sides)["_side_floors"](kern, sides.frames_copy(kern.stack))
 
 
@@ -299,13 +304,47 @@ def test_an_audit_with_no_record_is_undecidable() -> None:
         _floors_of(_stacked(below, _marked(flat_clone(), -1)))
 
 
-def test_a_fork_inside_a_span_check_is_undecidable() -> None:
-    """``_spanned`` re-runs an entry on the text truncated at the
-    winner's end, a question about that one span: a side forked inside it has
-    no caller to hand an answer back to, so the fork refuses."""
+def test_a_span_check_with_no_record_is_undecidable() -> None:
+    """``_spanned`` pushes a record for its check as an attempt does for its
+    audit; a frame marked as a span check's with no record at its depth is
+    nobody's, and the fork refuses."""
     below: Frame[str] = Frame(flat_arm(1), [], flat_clone(), 0)
-    with pytest.raises(ProbeFork, match="span check"):
+    with pytest.raises(ProbeFork, match="no record"):
         _floors_of(_stacked(below, _marked(flat_clone(), -2)))
+
+
+class _Checking(PdaKernel):
+    """A live kernel standing inside a span check, its record pushed."""
+
+    __slots__ = ()
+
+    def __init__(self, frames: list[Frame[str]], record: tuple) -> None:
+        """Stand on ``frames`` with ``record`` on the audit stack."""
+        compiled, pda = compiled_and_pda(GROUND_TRUTH / "json.gbnf")
+        super().__init__(pda, "xxxxxx", compiled.executor)
+        self.stack = frames
+        self._caches.audits.append(record)
+
+
+def test_a_fork_inside_a_span_check_settles_at_the_check() -> None:
+    """A side forked inside a span check reads the check's record: its root is
+    the side's one floor, settled as the check settles its run — the clone,
+    the entry index and the winner's ``(end, answers)`` the check carries —
+    with no caller below it to drive, and none the side inherits below it."""
+    entry: FlatClone[str] = flat_clone()
+    below: Frame[str] = Frame(flat_arm(1), [], flat_clone(), 0)
+    check = _marked(flat_clone(), -2)
+    answers: list[list[str]] = []
+    kern = _Checking([below, check], (1, entry, 2, 3, (5, answers), SPANNED))
+    _root, found, inherits = _floors_of(kern)
+    assert inherits is False
+    assert len(found) == 1
+    depth, pos, _holder, live, loop, caller = found[0]
+    assert (depth, pos, loop) == (1, 3, None)
+    assert live is check.out
+    assert caller is not None
+    assert caller[0] is entry and caller[2] == 2
+    assert caller[3] == (5, answers) and caller[4] is SPANNED
 
 
 def test_a_sub_run_at_the_bottom_must_be_an_entry_of_the_start_clone() -> None:
@@ -349,7 +388,8 @@ def test_an_attempt_entry_inside_a_loop_iteration_is_read_by_its_count(
         with pytest.raises(ProbeFork, match="unowned"):
             _floors_of(kern)
         return
-    _root, floors = _floors_of(kern)
+    _root, floors, inherits = _floors_of(kern)
+    assert inherits, "no span check stands here: the inherited floors below stand"
     assert ["loop" if f[4] is not None else "entry" for f in floors] == callers
     entry_caller = floors[1][5]
     assert entry_caller is not None and entry_caller[1] is floors[0][2], (
@@ -500,3 +540,39 @@ def test_the_recovery_restates_what_the_live_parse_did(monkeypatch) -> None:
         if bench.name in ("gbnf-meta", "abnf-meta", "vyx", "markdown"):
             bench.compiled.parse(bench.corpus, cores=1)
     assert all(seen.values()), seen
+
+
+# ── a side forked inside a span check ends at the check ────────────────
+
+SPANNED_INSIDE_A_LOOP = (
+    'root ::= ";"* y? ";"? | y* [ab]+ "ab" | "ab"* "b" "ab"+\n'
+    'x ::= "b"? "a" | "a"? "a"+ y+\ny ::= [ab] x? "b"? | "ab"+ x+\nz ::= "ab"*\n'
+)
+"""Fuzz grammar E-1-17: a nesting program that defers nothing, where a side
+forked inside a span check finds the check's root below a loop's floor."""
+
+
+@pytest.mark.parametrize(
+    ("text", "kind"),
+    [
+        ("bbaaa", "DECLINED_REFUSED"),
+        ("bbaab", "DECLINED"),
+        ("bbabb", "DECLINED_REFUSED"),
+        ("bbab;", "DECLINED"),
+    ],
+)
+def test_a_side_forked_in_a_span_check_drives_no_floor_below_it(
+    text: str, kind: str, monkeypatch
+) -> None:
+    """The side's floors start at the check: the loop floor it inherited from
+    below is not driven, so it never settles onto an empty stack. The check
+    splits, its floor settles, and the parse declines as the plain kernel
+    did — beside Earley's refusal, or its answer — never a crash."""
+    compiled, product = parity_helpers.built(SPANNED_INSIDE_A_LOOP, "spanned-loop")
+    assert product.pda.program.deferral is None and product.pda.program.nests
+    tally, answer = span_tally(
+        NestingKernel, product.pda, compiled.product.executor, text, monkeypatch
+    )
+    assert tally["split", True] and tally["floor", False]
+    assert isinstance(answer, PdaFail)
+    assert classify(compiled, product, text).kind == kind

@@ -15,11 +15,15 @@ from lexic.parsing.pda.compiler.program.flatten import FlatArm, FlatClone
 def flat_arm(n: int, **lanes: object) -> FlatArm:
     """A real :class:`FlatArm` of ``n`` items, with only the lanes named filled.
 
+    ``deferred`` defaults to ``None``: the deferring kernel reads it on every
+    span, and an arm that commits no deferred span is the common one.
+
     :param n: The arm's item count.
     :param lanes: Any further slot to fill, by name.
     """
     arm = FlatArm()
     arm.n = n
+    arm.deferred = None
     for name, value in lanes.items():
         setattr(arm, name, value)
     return arm
@@ -35,8 +39,10 @@ def flat_clone[Carry](
     so a test that says nothing about spans gets the shape that has them. Pass
     ``needs_ends=False`` for the boundary-free clone. ``sub_root`` defaults to
     ``False``: a fork reads it on every frame, and a clone no attempt sub-run
-    can root is the common one. ``entry`` defaults to ``None``: an entry reads
-    it first, and a clone that walks its selectors is the general one.
+    can root is the common one, and ``park_root`` likewise; ``marks_start``
+    is their fold, as flatten folds it, unless named. ``entry`` defaults
+    to ``None``: an entry reads it first, and a clone that walks its selectors
+    is the general one.
 
     :param mode: The clone's build mode.
     :param of: A sink whose model type the clone carries, so the caller's frame
@@ -48,7 +54,10 @@ def flat_clone[Carry](
     clone.mode = mode
     clone.needs_ends = True
     clone.sub_root = False
+    clone.park_root = False
     clone.entry = None
     for name, value in lanes.items():
         setattr(clone, name, value)
+    if "marks_start" not in lanes:
+        clone.marks_start = clone.sub_root or clone.park_root
     return clone

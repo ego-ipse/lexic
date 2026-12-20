@@ -14,6 +14,7 @@ from lexic.exceptions import EngineInvariantError
 from lexic.parsing.pda.compiler.eligibility import extent_pattern
 from lexic.parsing.pda.compiler.program.bake.lowering import FoldBuild
 from lexic.parsing.pda.compiler.program.bake.product import bake_product_build
+from lexic.parsing.pda.compiler.program.deferral import mark_deferred
 from lexic.parsing.pda.compiler.program.flatten import (
     FlatArm,
     FlatClone,
@@ -148,6 +149,7 @@ def _flatten_arm(specs: Sequence[ItemSpec], low: Lowering) -> FlatArm:
     his: list[int] = []
     gate_kinds: list[int] = []
     gate_data: list[object] = []
+    deferred: list[object] = []
     for spec in specs:
         kind, payload = _flatten_item(spec, low)
         kinds.append(kind)
@@ -157,6 +159,7 @@ def _flatten_arm(specs: Sequence[ItemSpec], low: Lowering) -> FlatArm:
         gate_kind, gate_body = _flatten_gate(spec.gate)
         gate_kinds.append(gate_kind)
         gate_data.append(gate_body)
+        deferred.append(spec.gate.deferred if isinstance(spec.gate, StopGate) else None)
     arm = FlatArm.__new__(FlatArm)
     arm.n = len(kinds)
     arm.kinds = tuple(kinds)
@@ -165,6 +168,9 @@ def _flatten_arm(specs: Sequence[ItemSpec], low: Lowering) -> FlatArm:
     arm.his = tuple(his)
     arm.gate_kinds = tuple(gate_kinds)
     arm.gate_data = tuple(gate_data)
+    # The deferred LOOP's own mark; `mark_deferred` lifts it to the arm of the
+    # frame-level owner that commits the span, and clears it here.
+    arm.deferred = tuple(deferred) if any(d is not None for d in deferred) else None
     return arm
 
 
@@ -254,6 +260,8 @@ def _flatten_group(group: GroupSpec, low: Lowering) -> FlatClone:
     )
     clone.struct_arm = None
     clone.sub_root = False
+    clone.park_root = False
+    clone.marks_start = False
     clone.entry = None
     clone.attempt = (
         (group.attempt_follow, ()) if group.attempt_follow is not None else None
@@ -485,6 +493,8 @@ def _attempt_sub(clone: FlatClone) -> FlatClone:
     sub.needs_ends = clone.needs_ends
     sub.longest = None  # an attempt sub-run's rule has a choice to try, no take
     sub.sub_root = False
+    sub.park_root = False
+    sub.marks_start = False
     sub.entry = None  # entered through the attempt order, never straight
     return sub
 
@@ -596,6 +606,8 @@ def flatten_clones(
         )
         clone.longest = spec.longest
         clone.sub_root = False
+        clone.park_root = False
+        clone.marks_start = False
         clone.entry = None
     # Before the entries exist: the optimiser walks `all_clones`, which follows
     # attempt entries, and those are lowered and optimised on their own below.
@@ -659,5 +671,7 @@ def flatten_program(
     start: FlatClone | IslandRef = (
         shells[start_key] if isinstance(start_key, CloneKey) else start_key
     )
-    nests = isinstance(start, FlatClone) and can_nest(list(shells.values()))
-    return PdaProgram(start, nests=nests)
+    roots = list(shells.values())
+    nests = isinstance(start, FlatClone) and can_nest(roots)
+    deferral = mark_deferred(roots) if isinstance(start, FlatClone) else None
+    return PdaProgram(start, nests=nests, deferral=deferral)

@@ -3077,3 +3077,13 @@ witness, and SECTIONS as the gate given up with its answers kept.
 
 `decisions.md`'s text-extent entry: entries keep the longest take whether or
 not the rule steals, with the witness.
+
+## An unexited stop-set that meets a loopback runs longest, deferred (2026-12-19)
+
+`decisions.md`'s stop-set entry: the deferred grant, its owners, the parks the
+deferring kernel leaves and the deaths that resume them; the kernel family of
+four, and the plain kernel free of the deferral's tests; the ranked
+arm's bare floor. The live-set entry: a terminal attempt
+boundary splits a reading, and a span check is a set question. `CLAUDE.md`
+layout: `core/loopback.py`, `program/deferral.py`, `runtime/kernel/driver.py`,
+`runtime/kernel/deferral/`.

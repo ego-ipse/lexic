@@ -13,8 +13,8 @@ from pathlib import Path
 
 import pytest
 
+import lexic.parsing.pda.runtime.kernel.driver as driver_mod
 import lexic.parsing.pda.runtime.kernel.execution as execution_mod
-import lexic.parsing.pda.runtime.kernel.kernel as kernel_mod
 import lexic.parsing.pda.runtime.matchers as matchers_mod
 from lexic.compile import canonical_grammar, compile_from_path, compile_text
 from lexic.compile.pipeline.moments import build_codegen_grammar
@@ -27,6 +27,7 @@ from lexic.parsing.pda.compiler.program.flatten import all_clones, clone_arms
 from lexic.parsing.pda.compiler.program.gating import arm_expected
 from lexic.parsing.pda.compiler.program.opcodes import (
     BUILD_DISPATCH,
+    GATE_ATTEMPT,
     GATE_STOP,
     OP_CC,
     OP_CONSULT,
@@ -51,6 +52,7 @@ from lexic.parsing.pda.runtime.matchers import (
     match_cc,
     match_chartable,
     match_lit,
+    span_ends,
     spelled_run,
     stop_side_dead,
     vstr_once,
@@ -357,12 +359,12 @@ def _wide_parse(source: str, document: str):
     # Both call-site bindings: the entry path and the inline matcher read the
     # name in their own module, so patching one counts only some hops.
     matchers_mod.chase_dispatch = counted
-    kernel_mod.chase_dispatch = counted
+    driver_mod.chase_dispatch = counted
     try:
         model = pda_model(product.pda, document, compiled.product.executor)
     finally:
         matchers_mod.chase_dispatch = real
-        kernel_mod.chase_dispatch = real
+        driver_mod.chase_dispatch = real
     return model, hops["wide"], hops["lead"]
 
 
@@ -757,3 +759,50 @@ def test_a_span_tabled_loop_never_asks_the_char_table_loop(
     monkeypatch.setattr(execution_mod, "match_chartable", refused)
     monkeypatch.setattr(matchers_mod, "consult_extent", refused)
     assert pda_model(product.pda, text, compiled.executor) == want
+
+
+# ── every end a both-viable terminal loop can take ─────────────────────
+
+_FIRST_AB = (frozenset("ab"), False)
+"""An attempt gate's take set: the loop's FIRST."""
+
+_FOLLOW_B = (frozenset("b"), False)
+"""Its stored soft continuation: ``b`` may also follow the loop."""
+
+
+def _loop(kind: int, payload: str, hi: int = -1, gate: tuple = (_FIRST_AB, _FOLLOW_B)):
+    """A one-item arm: a quantified literal or class under an attempt gate."""
+    return flat_arm(
+        1,
+        kinds=(kind,),
+        payloads=(payload,),
+        los=(0,),
+        his=(hi,),
+        gate_kinds=(GATE_ATTEMPT,),
+        gate_data=(gate,),
+    )
+
+
+def test_span_ends_lists_each_both_viable_boundary_then_the_loops_end() -> None:
+    """``[ab]*`` from 0 over ``abbab;``: the boundary at 1 asked, every later
+    ``b`` another, and the loop's own end before ``;`` last — never an ``a``,
+    which only the loop takes."""
+    text = "abbab;"
+    assert span_ends(text, _loop(OP_CC, "ab"), 0, 0, 1) == [1, 2, 4, 5]
+
+
+def test_span_ends_stops_at_the_loops_ceiling() -> None:
+    """A loop of at most three: the third iteration's end is the last."""
+    assert span_ends("abbbb", _loop(OP_CC, "ab", hi=3), 0, 0, 1) == [1, 2, 3]
+
+
+def test_span_ends_steps_a_literal_by_its_width() -> None:
+    """``"ab"*`` steps two at a time, each ``a`` a boundary both ways. Where
+    the gate takes but the literal fails to repeat, the take dies there, so
+    the end before it is the last: the boundary at 4 when it was one, else
+    the first."""
+    both = ((frozenset("a"), False), (frozenset("a"), False))
+    taken = ((frozenset("a"), False), (frozenset(), False))
+    assert span_ends("ababab;", _loop(OP_LIT, "ab", gate=both), 0, 0, 2) == [2, 4, 6]
+    assert span_ends("ababa", _loop(OP_LIT, "ab", gate=both), 0, 0, 2) == [2, 4]
+    assert span_ends("ababa", _loop(OP_LIT, "ab", gate=taken), 0, 0, 2) == [2]

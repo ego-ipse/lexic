@@ -19,11 +19,13 @@ from lexic.parsing.pda.analysis.analysis import GrammarAnalysis
 from lexic.parsing.pda.analysis.conflicts import (
     attempt_group,
     attempt_spec,
+    deferred_loopback,
     greedy_exact,
 )
 from lexic.parsing.pda.analysis.cursors import Notes, Site
 from lexic.parsing.pda.analysis.taxonomy import AttemptSpec
 from lexic.parsing.pda.core.charsets import CharSet
+from lexic.parsing.pda.core.loopback import Loopback
 from tests.integration.lexic.parity.pda_parity_helpers import pda_and_earley
 from tests.unit.lexic.parsing.ir_fixtures import analysis_of as _analysis
 from tests.unit.lexic.parsing.ir_fixtures import item_of as _item
@@ -159,6 +161,55 @@ def test_a_loopback_run_is_answered_as_earley_answers_it(text: str) -> None:
     compiled = compile_text(_LOOPBACK, cache_key="loopback-x")
     got, want = pda_and_earley(compiled, text)
     assert got == want
+
+
+def _deferred(source: str) -> tuple[GrammarAnalysis, list[Loopback]]:
+    """``source``'s analysis and the loopbacks its deferred loops stop at."""
+    compiled = compile_text(source, cache_key=f"deferred-{hash(source)}")
+    analysis = GrammarAnalysis(lift_optional_nullables(compiled.codegen_grammar))
+    return analysis, list(analysis.taxonomy.loops.deferred.values())
+
+
+_SEPARATED = 'root ::= "<" line ("\\\\" "n" line)* ">"\nline ::= [a-z\\\\]+\n'
+"""``line``'s run takes the backslash that the separator's repetition starts
+its next iteration with, and nothing exits it: its stops are deferred."""
+
+
+def test_an_unexited_stop_set_meeting_a_loopback_is_deferred() -> None:
+    """Filed as running longest, deferred, with the loopback its stops are at:
+    the backslash, read through ``line``'s FOLLOW window ``\\n`` — and not
+    through ``>``, which no head character starts."""
+    analysis, loopbacks = _deferred(_SEPARATED)
+    assert analysis.demoted["line"] == [
+        "line[0]: loop stop-set applied (runs longest, deferred)"
+    ]
+    (loopback,) = loopbacks
+    assert loopback.chars == CharSet.from_chars("\\")
+    assert [len(cells) for cells, _ends in loopback.windows] == [2]
+    assert loopback.positions("<a\\nb\\c>") == [2]
+
+
+def test_a_deferred_loop_followed_by_the_input_end_is_windowless() -> None:
+    """``item+`` at the start rule: an empty FOLLOW window admits every
+    position a head character stands at, so the loopback keeps no window."""
+    _analysis, loopbacks = _deferred("root ::= item+\nitem ::= [a-z]+\n")
+    (loopback,) = loopbacks
+    assert loopback.windows == ()
+    assert loopback.chars == CharSet.from_chars(*"abcdefghijklmnopqrstuvwxyz")
+
+
+def test_the_deferred_loopback_keeps_only_windows_a_head_starts() -> None:
+    """``deferred_loopback`` over ``line``'s FOLLOW (``\\\\n`` and ``>``): heads
+    that start the separator keep its window and drop ``>``'s; heads that
+    start no window keep none, and the loopback is windowless — every
+    position a head stands at is a candidate, the reading that misses none."""
+    analysis, _loopbacks = _deferred(_SEPARATED)
+    semi = deferred_loopback(analysis, "line", CharSet.from_chars(";"))
+    assert semi.chars == CharSet.from_chars(";")
+    assert semi.windows == ()
+    both = deferred_loopback(analysis, "line", CharSet.from_chars("\\", ";"))
+    assert both.chars == CharSet.from_chars("\\", ";")
+    assert [cells[0] for cells, _ends in both.windows] == [CharSet.from_chars("\\")]
 
 
 def _greedy_exact(body: str) -> bool:

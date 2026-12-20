@@ -954,9 +954,10 @@ def test_a_stop_set_whose_exit_nothing_can_follow_both_ways_is_granted() -> None
 
 def test_a_stop_set_with_no_exit_in_reach_runs_longest() -> None:
     """``item``'s run overlaps only the soft loopback of ``item+``: no clone
-    subtracts anything, so the loop takes the longest run."""
+    subtracts anything, so the loop takes the longest run — deferred, since
+    the next ``item`` can start with any character the run takes."""
     demoted, conflicts = stop_set_notes("root ::= item+\nitem ::= [a-z]+\n", "item")
-    assert demoted == ["item[0]: loop stop-set applied (runs longest)"]
+    assert demoted == ["item[0]: loop stop-set applied (runs longest, deferred)"]
     assert not conflicts
 
 

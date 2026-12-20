@@ -117,9 +117,23 @@ class FlatArm(IrLeaf[IrSelf, IrSelf]):
     :ivar gate_data: Per-item gate body — a ``(chars, negated)`` pair (stop) or
         a tuple of `CharSet` windows (kwin). ``Any``-typed for the same reason
         as :attr:`payloads`.
+    :ivar deferred: ``None`` on every arm that commits no deferred span — which
+        the deferring kernel reads as one slot and one test per span. On an
+        OWNER arm, per item the :class:`~lexic.parsing.pda.core.loopback.Loopback`
+        whose stops the item's span may hold, or ``None``
+        (:func:`~lexic.parsing.pda.compiler.program.deferral.mark_deferred`).
     """
 
-    __slots__ = ("n", "kinds", "payloads", "los", "his", "gate_kinds", "gate_data")
+    __slots__ = (
+        "n",
+        "kinds",
+        "payloads",
+        "los",
+        "his",
+        "gate_kinds",
+        "gate_data",
+        "deferred",
+    )
 
     n: int
     kinds: tuple[int, ...]
@@ -128,6 +142,7 @@ class FlatArm(IrLeaf[IrSelf, IrSelf]):
     his: tuple[int, ...]
     gate_kinds: tuple[int, ...]
     gate_data: tuple[Any, ...]
+    deferred: Any  # tuple[Loopback | None, ...] | None — the owner marks
 
     # Built field-by-field by ``_flatten_arm`` (via ``__new__``) — the parallel
     # arrays are too many for a positional ``__init__`` signature.
@@ -246,7 +261,15 @@ class FlatClone[Carry](IrLeaf[IrSelf, IrSelf]):
         selection, and that arm's first item refuses every other lookahead
         itself, at the same position (:func:`~lexic.parsing.pda.compiler
         .program.specialize.passes.mark_entry`). ``None`` everywhere else.
-
+    :ivar park_root: Whether an attempt sub-run rooted at this clone can hold
+        a deferred span's park, in a program :attr:`sub_root` leaves unmarked
+        (no attempted loop forks it). The deferring kernel marks such a root's
+        start as it marks a ``sub_root``'s; the base readers of ``sub_root``
+        never read this (:func:`~lexic.parsing.pda.compiler.program.deferral
+        .mark_deferred`).
+    :ivar marks_start: Whether an attempt sub-run rooted here marks its root
+        frame's start — :attr:`sub_root` or :attr:`park_root`, folded at
+        flatten so the sub-run reads one attribute and pays no ``or``.
     """
 
     # Declared in the order the annotations below read, which is the only
@@ -277,6 +300,8 @@ class FlatClone[Carry](IrLeaf[IrSelf, IrSelf]):
         "longest",
         "sub_root",
         "entry",
+        "park_root",
+        "marks_start",
     )
 
     name: str
@@ -302,6 +327,8 @@ class FlatClone[Carry](IrLeaf[IrSelf, IrSelf]):
     longest: Any  # LongestTake | None — the specs leaf holds the record
     sub_root: bool
     entry: FlatArm | None
+    park_root: bool
+    marks_start: bool
 
 
 class PdaProgram(IrLeaf[IrSelf, IrSelf]):
@@ -321,14 +348,19 @@ class PdaProgram(IrLeaf[IrSelf, IrSelf]):
     :ivar nests: Whether its attempt sub-runs can nest past the in-place depth
         (:func:`can_nest`): the parse then counts them, and drives one past
         the depth by settling it at its floor. Read once, to choose the kernel.
+    :ivar deferral: The program's deferred loops as one record
+        (:class:`~lexic.parsing.pda.compiler.program.deferral.Deferral`), or
+        ``None`` where no owner commits a deferred span. Read once per parse,
+        to choose the kernel: a text holding no candidate stop runs the plain one.
     """
 
-    __slots__ = ("start", "delegates", "grants", "nests")
+    __slots__ = ("start", "delegates", "grants", "nests", "deferral")
 
     start: Any  # FlatClone | IslandRef — the island marker lives in pda_tables
     delegates: Any  # DelegateSource | None — the delegate_compile leaf
     grants: frozenset[str]
     nests: bool
+    deferral: Any  # Deferral | None — the deferral leaf holds the record
 
     def __init__(
         self,
@@ -336,14 +368,16 @@ class PdaProgram(IrLeaf[IrSelf, IrSelf]):
         delegates: Any = None,
         grants: frozenset[str] = LEFTMOST_LONGEST.grants,
         nests: bool = False,
+        deferral: Any = None,
     ) -> None:
         """Bind the entry clone (or island opt-out marker), the delegate
-        source, the licences the program was compiled under and whether its
-        sub-runs nest."""
+        source, the licences the program was compiled under, whether its
+        sub-runs nest and what it defers."""
         self.start = start
         self.delegates = delegates
         self.grants = grants
         self.nests = nests
+        self.deferral = deferral
 
 
 def clear_build[Carry](clone: FlatClone[Carry]) -> None:
@@ -492,19 +526,30 @@ def mark_sub_roots(roots: list[FlatClone]) -> None:
     reads a start, and no sub-run pays to write one.
     """
     clones = all_clones(roots)
-    work: list[FlatClone] = []
-    forks = False
     for clone in clones:
         clone.sub_root = False
-        work.extend(attempt_subs(clone))
-        forks = forks or any(
-            GATE_ATTEMPT in arm.gate_kinds for arm in clone_arms(clone)
-        )
-    while forks and work:
-        clone = work.pop()
-        if not clone.sub_root:
+        clone.marks_start = False
+    forks = any(
+        GATE_ATTEMPT in arm.gate_kinds for clone in clones for arm in clone_arms(clone)
+    )
+    if forks:
+        for clone in sub_run_roots(clones):
             clone.sub_root = True
+            clone.marks_start = True
+
+
+def sub_run_roots(clones: list[FlatClone]) -> list[FlatClone]:
+    """Every clone an attempt sub-run of one of ``clones`` can push as its
+    root frame: the attempt sub-clones (:func:`attempt_subs`), closed under
+    landing targets — each once."""
+    work = [sub for clone in clones for sub in attempt_subs(clone)]
+    found: dict[int, FlatClone] = {}
+    while work:
+        clone = work.pop()
+        if id(clone) not in found:
+            found[id(clone)] = clone
             work.extend(landing_targets(clone))
+    return list(found.values())
 
 
 NESTING_CHAIN = 13

@@ -8,6 +8,7 @@ import pytest
 
 from lexic.exceptions import EngineInvariantError
 from lexic.ir import IrSelf, IrStr
+from lexic.parsing.pda.compiler.program.opcodes import BUILD_FOLD, BUILD_SEQ
 from lexic.parsing.pda.core.charsets import CharSet
 from lexic.parsing.pda.runtime.admission import (
     NESTING_DEPTH,
@@ -17,6 +18,7 @@ from lexic.parsing.pda.runtime.admission import (
     admitted,
     composes,
     control_signature,
+    count_key,
     forks_deep,
     frames_copy,
 )
@@ -350,3 +352,45 @@ def test_an_entry_with_no_tests_admits_anything_but_its_negated_lead() -> None:
     assert admitted((None, None, None, None, None), "q", 0, "q")
     assert not admitted((frozenset("q"), True, None, None, None), "q", 0, "q")
     assert not admitted((frozenset("q"), True, None, None, None), "", 0, "")
+
+
+# ── the count a state is keyed by ──────────────────────────────────────
+
+
+def _counted(los: tuple[int, ...], his: tuple[int, ...]):
+    """A real arm of ``len(los)`` loops, each ``lo..hi`` (``-1``: unbounded)."""
+    return flat_arm(len(los), los=los, his=his)
+
+
+@pytest.mark.parametrize(
+    ("i", "count", "expected"),
+    [(0, 1, 1), (0, 2, -1), (0, 7, -1), (1, 3, 3), (2, 5, -1)],
+    ids=["below-floor", "at-floor", "past-floor", "bounded", "past-the-arm"],
+)
+def test_a_count_is_keyed_only_where_it_still_decides(
+    i: int, count: int, expected: int
+) -> None:
+    """Below an unbounded loop's floor the count is kept; from the floor on it
+    is free; under a ceiling it is always kept; past the arm it is free."""
+    arm = _counted((2, 0), (-1, 4))
+    assert count_key(arm, i, count, flat_clone(BUILD_SEQ)) == expected
+
+
+def test_a_capture_free_folds_last_loop_keeps_its_count() -> None:
+    """The fold's depth IS its count: kept through the last loop and past it."""
+    arm = _counted((0,), (-1,))
+    fold = flat_clone(BUILD_FOLD, n_items=1)
+    assert count_key(arm, 0, 7, fold) == 7
+    assert count_key(arm, 1, 7, fold) == 7
+    assert count_key(arm, 0, 7, flat_clone(BUILD_FOLD, n_items=2)) == -1
+
+
+def test_a_live_frame_and_its_saved_scalars_key_alike() -> None:
+    """The control signature reads a live frame through the same key a park's
+    saved scalars are read through."""
+    arm = _counted((1,), (-1,))
+    clone = flat_clone(BUILD_SEQ)
+    frame = Frame(arm, [], clone, 0)
+    frame.count = 9
+    (_id, _i, key, _clone, _start) = control_signature([frame], 0)[2][0]
+    assert key == count_key(arm, frame.i, frame.count, clone) == -1

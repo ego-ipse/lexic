@@ -20,11 +20,16 @@ from lexic.parsing.pda.runtime.admission import Floor, KernelCaches
 from lexic.parsing.pda.runtime.build import Frame
 from lexic.parsing.pda.runtime.islands import IslandEnds
 
-__all__ = ["Floors", "PENDING", "UNSEEN", "pending"]
+__all__ = ["Floors", "PENDING", "SPANNED", "UNSEEN", "next_stop", "pending"]
 
 PENDING, UNSEEN = -1, -2
 """A side's ledger entry for a copied frame still on its stack, and for one
 whose completion the ledger cannot read — a sub-run settled there."""
+
+SPANNED: list[tuple[int, list[Any]]] = []
+"""The rivals of a span check's floor (``Attempting._spanned``): none — its
+entry's ``won`` slot holds ``(end, answers)``, and a side that completes the
+sub-run exactly at ``end`` appends its values to ``answers`` and is done."""
 
 
 class Floors[Carry]:
@@ -137,7 +142,7 @@ class Floors[Carry]:
         :raises PdaFail: The drive dies.
         """
         failed: Exception | None = None
-        depth = _next_stop(floors, ledger, pending(ledger) if ledger else 0)
+        depth = next_stop(floors, ledger, pending(ledger) if ledger else 0)
         while True:
             try:
                 if failed is not None:
@@ -203,7 +208,7 @@ class Floors[Carry]:
             settled = self._settle_floor(floor, got)
             if ledger is not None:
                 ledger[depth] = self.pos if settled else UNSEEN
-        return _next_stop(floors, ledger, depth)
+        return next_stop(floors, ledger, depth)
 
     def _settle_failed(
         self,
@@ -226,7 +231,7 @@ class Floors[Carry]:
         got = self._missed_at(floor, failure, live)
         if self._settle_floor(floor, got) and ledger is not None:
             ledger[depth] = self.pos
-        return _next_stop(floors, ledger, depth)
+        return next_stop(floors, ledger, depth)
 
     def _missed_at(
         self, floor: Floor, failure: Exception, live: bool
@@ -290,6 +295,10 @@ class Floors[Carry]:
         audit's.
 
         :param got: The sub-run's outcome, ``None`` when it missed.
+        A span check's floor (:data:`SPANNED`) is the side's last: the
+        sub-run's outcome at the check's end is recorded, and the side is
+        complete there, the frames below it not driven.
+
         :returns: Whether what now stands at the floor's depth ends where the
             cursor is, for the ledger: a committed iteration, the entry's own
             run winning, or the winner an audit commits — not a closed loop,
@@ -301,6 +310,13 @@ class Floors[Carry]:
         if loop is not None:
             self._attempt_settle(loop, loop.arm, loop.i, start, got)
             return self.pos != start
+        if entry is not None and entry[4] is SPANNED and entry[3] is not None:
+            end, answers = entry[3]  # the check's answer; the side ends here
+            if got is not None and got[0] == end:
+                answers.append(got[1])
+            del self.stack[:]
+            self.pos = end
+            return True
         if entry is not None and entry[3] is not None:
             self._resume_audit(entry, got)
             return True
@@ -336,7 +352,7 @@ def _floor_sub(floor: Floor) -> FlatClone | None:
     return None if entry is None else entry[0].attempt[1][entry[2]][-1]
 
 
-def _next_stop(floors: list[Floor], ledger: list[int] | None, depth: int) -> int:
+def next_stop(floors: list[Floor], ledger: list[int] | None, depth: int) -> int:
     """Where a side's drive stops next, having just stopped at ``depth``: the
     innermost sub-run's floor, and where it keeps a ledger, one copied frame
     further out if that is deeper; ``-1`` for none.
