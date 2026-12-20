@@ -67,7 +67,7 @@ from lexic.parsing.pda.runtime.kernel.kernel import (
     pda_model,
 )
 from lexic.parsing.products import earley_model, model_product
-from lexic.parsing.trace import WATCHED, watched_deferring
+from lexic.parsing.trace import WATCHED, watched_deferring_kernels
 from lexic.parsing.trace_deferral import (
     WatchedDeferringKernel,
     WatchedDeferringNestingKernel,
@@ -569,7 +569,7 @@ def test_the_unwatched_and_watched_families_have_one_shape() -> None:
     assert KernelFamily._fields == ("plain", "nesting", "deferring")
     assert KERNELS._fields == WATCHED._fields == KernelFamily._fields
     assert tuple(KERNELS) == (PdaKernel, NestingKernel, deferring_kernels)
-    assert WATCHED.deferring is watched_deferring
+    assert WATCHED.deferring is watched_deferring_kernels
     assert KERNELS.deferring() == (DeferringKernel, DeferringNestingKernel)
     assert WATCHED.deferring() == (
         WatchedDeferringKernel,

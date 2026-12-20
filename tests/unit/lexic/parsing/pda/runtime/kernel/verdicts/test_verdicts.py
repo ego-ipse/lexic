@@ -23,7 +23,12 @@ from lexic.parsing.pda.compiler.program.opcodes import (
     OP_REF,
     OP_REF1,
 )
-from lexic.parsing.pda.core.errors import AttemptBoundary, PdaFail, ProbeFork
+from lexic.parsing.pda.core.errors import (
+    AttemptBoundary,
+    IslandRefusal,
+    PdaFail,
+    ProbeFork,
+)
 from lexic.parsing.pda.runtime import admission
 from lexic.parsing.pda.runtime.admission import Side
 from lexic.parsing.pda.runtime.build import Frame
@@ -45,6 +50,7 @@ from lexic.parsing.pda.runtime.kernel.verdicts.verdicts import (
     Verdicts,
 )
 from lexic.parsing.pda.runtime.matchers import REST_ADMITS, REST_DEAD
+from lexic.parsing.product.tree import EMPTY_RESULT, Completed
 from lexic.parsing.products import earley_model
 from tests import parity_helpers
 from tests.paths import GROUND_TRUTH
@@ -691,3 +697,141 @@ def test_a_split_terminal_boundarys_sides_record_as_their_reading_does(
     with pytest.raises(Split):
         kern.split_at(arm, AttemptBoundary("both viable", 1))
     assert kern.records == [recording] * 4
+
+
+# ── an island end that refuses is a reading with no value of its own ──────
+
+
+def _refusing_ends() -> tuple[IslandEnds, IslandRefusal]:
+    """Three ends of ``isle``: 1 and 3 decoded, 2 refused, and its refusal."""
+    tree = ParseTree(IrRuleRef("isle"), IrSeq())
+    refusal = IslandRefusal("isle derives 'ab' two ways")
+    ends = ((tree, 1, Completed("a")), (tree, 3, Completed("abc")))
+    return IslandEnds("isle", 0, ends, {2: refusal}), refusal
+
+
+def _completed_way(end: int, values: list[object], _record: bool = False) -> Side:
+    """A pick's way, as a completed side."""
+    return completed_side(end, values)
+
+
+def test_a_refused_end_is_picked_in_end_order_with_no_value() -> None:
+    """The refused end stands between the decoded ones, shortest first, as a
+    way with no value, so the decider ranks it as one more reading."""
+    two, _refusal = _refusing_ends()
+    picks = vars(Verdicts)["_picks"](live_kernel(), two)
+    assert picks == [(1, ["a"]), (2, []), (3, ["abc"])]
+
+
+def test_keeping_a_refused_end_raises_its_refusal_as_the_fork(monkeypatch) -> None:
+    """The decider keeps end 2: that reading is the refusing one, so the
+    verdict forks from the refusal itself."""
+    two, refusal = _refusing_ends()
+    monkeypatch.setattr(Verdicts, "_decide", lambda *_a: 1)
+    with pytest.raises(ProbeFork, match="'isle': the kept end refuses") as fork:
+        vars(Verdicts)["_kept_end"](live_kernel(), two, _completed_way)
+    assert not isinstance(fork.value, IslandEnds)
+    assert fork.value.__cause__ is refusal
+
+
+def test_keeping_a_valueless_end_beside_a_refused_one_hands_the_ends_up(
+    monkeypatch,
+) -> None:
+    """A kept decoded end that built nothing reads like a refused one, which
+    may have merged into it: the verdict cannot say which, so the island's
+    ends leave whole."""
+    tree = ParseTree(IrRuleRef("isle"), IrSeq())
+    two = IslandEnds(
+        "isle",
+        0,
+        ((tree, 1, EMPTY_RESULT), (tree, 3, Completed("abc"))),
+        {2: IslandRefusal("isle derives 'ab' two ways")},
+    )
+    monkeypatch.setattr(Verdicts, "_decide", lambda *_a: 0)
+    with pytest.raises(IslandEnds) as raised:
+        vars(Verdicts)["_kept_end"](live_kernel(), two, _completed_way)
+    assert raised.value is two
+
+
+@pytest.mark.parametrize(("kept", "end"), [(0, (1, ["a"])), (2, (3, ["abc"]))])
+def test_keeping_a_decoded_end_beside_a_refused_one_returns_it(
+    monkeypatch, kept: int, end: tuple[int, list[object]]
+) -> None:
+    """A refused end the decider does not keep decides nothing: the kept
+    decoded end is the answer, its value spliced."""
+    two, _refusal = _refusing_ends()
+    monkeypatch.setattr(Verdicts, "_decide", lambda *_a: kept)
+    assert vars(Verdicts)["_kept_end"](live_kernel(), two, _completed_way) == end
+
+
+def test_an_unkept_refused_end_lets_the_kept_value_splice(monkeypatch) -> None:
+    """At an island reference in the live drive, the decider keeps end 3 over
+    the refused end 2: its value lands in the sink and the cursor moves past
+    it, the refusal never raised."""
+    kern = live_kernel()
+    kern.stack = [Frame(flat_arm(1), [], flat_clone(attempt=None), 0)]
+    monkeypatch.setattr(
+        Verdicts,
+        "_extent_side",
+        lambda _self, _k, end, values, _rec=False: _completed_way(end, values),
+    )
+    monkeypatch.setattr(Verdicts, "_decide", lambda *_a: 2)
+    two, _refusal = _refusing_ends()
+    sink: list[object] = []
+    start = kern.pos
+    vars(Verdicts)["_extent"](kern, two, 0, sink)
+    assert sink == ["abc"]
+    assert kern.pos == start + 3
+
+
+def _probing_kernel(monkeypatch) -> PdaKernel:
+    """A kernel inside a reading whose island sides are built by hand."""
+    kern = live_kernel()
+    monkeypatch.setattr(admission.KernelCaches, "probing", 1)
+    monkeypatch.setattr(
+        Verdicts,
+        "_extent_side",
+        lambda _self, _k, end, values, _rec: _completed_way(end, values),
+    )
+    monkeypatch.setattr(
+        Verdicts,
+        "_iteration_side",
+        lambda _self, _boundary, end, values, _rec: _completed_way(end, values),
+    )
+    monkeypatch.setattr(Verdicts, "_stop_dead", lambda *_a: True)
+    return kern
+
+
+def _island_ends(kern: PdaKernel, two: IslandEnds, where: str) -> None:
+    """Hand ``two`` to the reading at an island reference or an iteration."""
+    if where == "extent":
+        vars(Verdicts)["_extent"](kern, two, 0, [])
+        return
+    vars(Verdicts)["_iteration_ends"](kern, two, flat_arm(1), 0, 0)
+
+
+@pytest.mark.parametrize("where", ["extent", "iteration"])
+def test_a_refused_end_inside_a_reading_raises_the_ends_unsplit(
+    monkeypatch, where: str
+) -> None:
+    """A child with no value could be merged or kept as a model, so a reading
+    never splits over a refused end: the island's ends leave it whole."""
+    kern = _probing_kernel(monkeypatch)
+    two, _refusal = _refusing_ends()
+    with pytest.raises(IslandEnds) as raised:
+        _island_ends(kern, two, where)
+    assert raised.value is two
+
+
+@pytest.mark.parametrize("where", ["extent", "iteration"])
+def test_decoded_ends_inside_a_reading_still_split(monkeypatch, where: str) -> None:
+    """The control: the same ends with none refused split the reading, one
+    child per end."""
+    kern = _probing_kernel(monkeypatch)
+    tree = ParseTree(IrRuleRef("isle"), IrSeq())
+    two = IslandEnds(
+        "isle", 0, ((tree, 1, Completed("a")), (tree, 3, Completed("abc")))
+    )
+    with pytest.raises(Split) as raised:
+        _island_ends(kern, two, where)
+    assert [child[1] for child in raised.value.children] == [1, 3]

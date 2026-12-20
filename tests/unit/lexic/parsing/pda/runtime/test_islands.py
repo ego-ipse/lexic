@@ -43,13 +43,15 @@ from lexic.parsing.earley.kernel.tables.builder import compile_tables
 from lexic.parsing.earley.normalize import normalize
 from lexic.parsing.earley.resume import WindowKernel
 from lexic.parsing.lift import lift_optional_nullables
+from lexic.parsing.pda.analysis.gates.windows import MORE, Pref
 from lexic.parsing.pda.analysis.predicates import rule_alphabets
 from lexic.parsing.pda.compiler.clones import compile_clones
 from lexic.parsing.pda.core.charsets import CharSet
-from lexic.parsing.pda.core.errors import PdaFail, ProbeFork
+from lexic.parsing.pda.core.errors import IslandRefusal, PdaFail, ProbeFork
 from lexic.parsing.pda.runtime import islands
 from lexic.parsing.pda.runtime.islands import (
     ISLAND_WINDOW,
+    Extent,
     IslandEnds,
     IslandPolicy,
     bounded_window,
@@ -175,6 +177,19 @@ def test_island_parse_without_follow_keeps_plain_longest_match():
     """No continuation evidence (the direct-call seam) — legacy longest-match."""
     tree, end, _value = island_parse(_cross_span_tables(), "abc", 0, "x")
     assert isinstance(tree, ParseTree)
+    assert end == 2
+
+
+def test_island_parse_without_follow_never_scans_its_shorter_ends(monkeypatch):
+    """With no continuation evidence no shorter end can be told apart, so the
+    island answers longest-match without listing its completion ends: two
+    ends, ``a`` and ``ab``, and the scan never runs."""
+
+    def scanned(_kern):
+        raise AssertionError("listed the completion ends with no continuation")
+
+    monkeypatch.setattr(islands, "start_completion_ends", scanned)
+    _tree, end, _value = island_parse(_cross_span_tables(), "abc", 0, "x")
     assert end == 2
 
 
@@ -771,3 +786,161 @@ def test_an_executor_less_island_hands_back_no_value(digit_grammar: IrAst) -> No
     assert isinstance(tree, ParseTree)
     assert end == 1
     assert value is None
+
+
+# ── a refusal where the occurrence cannot go on is a miss ─────────────────
+
+_ONE_END = 'root ::= p | q\np ::= "a"\nq ::= "a"\n'
+"""One end, ``a``, derived as a ``p`` and as a ``q``: the island refuses it."""
+
+_DEAD_LONGEST = 'root ::= "a" | p | q\np ::= "ab"\nq ::= "ab"\n'
+"""Two ends: ``a`` builds one value, ``ab`` two (a ``p`` and a ``q``)."""
+
+_SHORT_REFUSES = 'root ::= p | q | "ab"\np ::= "a"\nq ::= "a"\n'
+"""Two ends: ``a`` builds two values (a ``p`` and a ``q``), ``ab`` one."""
+
+_BOTH_REFUSE = 'root ::= p | q | r | s\np ::= "a"\nq ::= "a"\nr ::= "ab"\ns ::= "ab"\n'
+"""Two ends, ``a`` and ``ab``, each built two ways."""
+
+_TWO_LIVE_ONE_DEAD = 'root ::= "a" | "ab" | p | q\np ::= "abc"\nq ::= "abc"\n'
+"""Three ends: ``a`` and ``ab`` build one value each, ``abc`` two."""
+
+
+def _refusal_parse(
+    source: str,
+    key: str,
+    text: str,
+    follow: CharSet,
+    windows: tuple[Pref, ...] = (),
+) -> Extent:
+    """``island_parse`` of ``source``'s start rule at 0, under a continuation."""
+    compiled = compile_text(source, cache_key=key)
+    policy = IslandPolicy(executor=compiled.executor, follow=follow, windows=windows)
+    return island_parse(
+        compile_tables(compiled.codegen_grammar), text, 0, "root", policy
+    )
+
+
+def test_a_lone_end_refusing_where_the_follow_rejects_is_a_miss() -> None:
+    """No parse continues from ``a`` when ``;`` cannot follow it, so its
+    refusal decides nothing: the island misses, as a plain ``PdaFail`` an
+    enclosing attempt reads as this island failing, not as an undecidable
+    fork and not as the document's refusal."""
+    with pytest.raises(PdaFail, match="refuses where it cannot end") as raised:
+        _refusal_parse(_ONE_END, "dead-end-one", "a;", CharSet.from_chars("b"))
+    assert not isinstance(raised.value, ProbeFork)
+
+
+def test_a_lone_end_refusing_where_the_follow_admits_still_refuses() -> None:
+    """The same island where ``;`` may follow: a parse can keep that end, so
+    the refusal stands."""
+    with pytest.raises(IslandRefusal, match="mean different things"):
+        _refusal_parse(_ONE_END, "dead-end-one", "a;", CharSet.from_chars(";"))
+
+
+def test_a_lone_end_is_dead_where_the_continuation_window_rejects() -> None:
+    """The follow admits ``;`` but the occurrence's deeper window reads ``;b``
+    and the text holds ``;z``: no continuation goes on, so it is a miss; the
+    window ``;z`` admits it, and the refusal stands."""
+    follow = CharSet.from_chars(";")
+    semi = CharSet.from_chars(";")
+    to_b = ((semi, CharSet.from_chars("b")), MORE)
+    to_z = ((semi, CharSet.from_chars("z")), MORE)
+    with pytest.raises(PdaFail, match="refuses where it cannot end"):
+        _refusal_parse(_ONE_END, "dead-end-one", "a;z", follow, (to_b,))
+    with pytest.raises(IslandRefusal):
+        _refusal_parse(_ONE_END, "dead-end-one", "a;z", follow, (to_z,))
+
+
+def test_end_of_input_follows_only_where_the_continuation_holds_eof() -> None:
+    """At the end of the input the next character is the EOF sentinel ``""``:
+    a continuation without it cannot go on there, one with it can."""
+    with pytest.raises(PdaFail, match="refuses where it cannot end"):
+        _refusal_parse(_ONE_END, "dead-end-one", "a", CharSet.from_chars(";"))
+    with pytest.raises(IslandRefusal):
+        _refusal_parse(_ONE_END, "dead-end-one", "a", CharSet.from_chars(""))
+
+
+@pytest.mark.parametrize(
+    ("follow", "goes_on"),
+    [(CharSet.from_chars(""), True), (CharSet.from_chars(";"), False), (None, True)],
+    ids=["eof-held", "eof-not-held", "no-evidence"],
+)
+def test_an_end_at_end_of_input_goes_on_only_where_eof_follows(
+    follow: CharSet | None, goes_on: bool
+) -> None:
+    """At the end of the input the one thing that can follow is the EOF
+    sentinel ``""``; with no continuation evidence, every end goes on."""
+    test = vars(islands)["_goes_on"]
+    assert test("xa", 1, 1, IslandPolicy(follow=follow)) is goes_on
+
+
+def test_a_dead_refusing_longest_end_leaves_the_one_live_end() -> None:
+    """``ab`` refuses, but ``c`` cannot follow it; ``a`` decodes and ``b`` can
+    follow it. The dead end is no reading, so the live one is the answer."""
+    _tree, end, value = _refusal_parse(
+        _DEAD_LONGEST, "dead-end-longest", "abc", CharSet.from_chars("b")
+    )
+    assert end == 1
+    assert isinstance(value, Completed)
+    assert value.value.to_text() == "a"
+
+
+def test_a_dead_refusing_longest_end_at_end_of_input_is_dropped_too() -> None:
+    """The refusing end is the end of the input and the continuation holds no
+    EOF: the shorter end answers."""
+    _tree, end, _value = _refusal_parse(
+        _DEAD_LONGEST, "dead-end-longest", "ab", CharSet.from_chars("b")
+    )
+    assert end == 1
+
+
+def test_a_live_refusing_longest_end_is_kept_as_a_refused_end() -> None:
+    """Where ``c`` may follow ``ab``, a parse could keep the refusing end, so
+    it stays one of the island's ends, recorded with its refusal for the
+    verdict to raise if it keeps that end; ``a`` is the decoded one."""
+    with pytest.raises(IslandEnds) as raised:
+        _refusal_parse(
+            _DEAD_LONGEST, "dead-end-longest", "abc", CharSet.from_chars("b", "c")
+        )
+    assert [end for _tree, end, _value in raised.value.ends] == [1]
+    assert list(raised.value.refused) == [2]
+    assert isinstance(raised.value.refused[2], IslandRefusal)
+    assert "two ends (1, 2)" in str(raised.value)
+
+
+def test_a_dead_refusing_longest_end_leaves_several_live_ends_to_the_verdict() -> None:
+    """``abc`` refuses where ``d`` cannot follow; ``a`` and ``ab`` both may go
+    on, so they are raised as the island's ends, the dead one gone."""
+    with pytest.raises(IslandEnds) as raised:
+        _refusal_parse(
+            _TWO_LIVE_ONE_DEAD, "dead-end-several", "abcd", CharSet.from_chars("b", "c")
+        )
+    assert [end for _tree, end, _value in raised.value.ends] == [1, 2]
+    texts = [
+        value.value.to_text()
+        for _tree, _end, value in raised.value.ends
+        if isinstance(value, Completed)
+    ]
+    assert texts == ["a", "ab"]
+
+
+def test_a_followable_shorter_end_that_refuses_is_a_refused_end() -> None:
+    """``a`` refuses and ``b`` may follow it: no longer the two-ends fork, but
+    the island's ends, ``ab`` decoded and ``a`` recorded as refused."""
+    with pytest.raises(IslandEnds) as raised:
+        _refusal_parse(_SHORT_REFUSES, "refused-short", "abc", CharSet.from_chars("b"))
+    assert [end for _tree, end, _value in raised.value.ends] == [2]
+    assert list(raised.value.refused) == [1]
+    assert isinstance(raised.value.refused[1], IslandRefusal)
+
+
+def test_the_one_end_left_refusing_is_an_undecidable_fork() -> None:
+    """``ab`` refuses where ``c`` cannot follow and is dropped; ``a``, the one
+    end left, refuses where ``b`` may follow it. Only the parse past the island
+    can tell whether that end is kept, so the island neither refuses the
+    document nor misses: it forks, from the refusal, naming the end."""
+    with pytest.raises(ProbeFork, match="its one followable end 1 refuses") as raised:
+        _refusal_parse(_BOTH_REFUSE, "refused-both", "abc", CharSet.from_chars("b"))
+    assert not isinstance(raised.value, IslandEnds)
+    assert isinstance(raised.value.__cause__, IslandRefusal)

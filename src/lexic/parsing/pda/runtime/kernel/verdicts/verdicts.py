@@ -411,6 +411,8 @@ class Verdicts[Carry](LiveSet[Carry]):
             two.sink = sink if k < 0 else self.stack[-1].out
             raise two
         if self._caches.probing:  # inside a set: the reading splits
+            if two.refused:  # a refused end is no child: no value to rank
+                raise two
             raise self._split(
                 [
                     self._extent_side(k, end, values, self._recording())
@@ -441,6 +443,8 @@ class Verdicts[Carry](LiveSet[Carry]):
         :raises Split: Inside a reading.
         """
         if self._caches.probing:  # inside a set: the reading splits
+            if two.refused:  # a refused end is no child: no value to rank
+                raise two
             record = self._recording()
             ends = [
                 self._iteration_side((arm, i, pos), end, values, record)
@@ -457,21 +461,34 @@ class Verdicts[Carry](LiveSet[Carry]):
     ) -> tuple[int, list[Carry]]:
         """The completion of ``two`` the verdict keeps, as ``(end, values)``,
         each completion a side ``side_of(end, values)`` builds
-        (:meth:`_kept_pick`).
+        (:meth:`_kept_pick`) — a refused end one with no value.
 
-        :raises IslandEnds: When a pair's verdict forks.
+        :raises IslandEnds: When a pair's verdict forks, or the kept end has no
+            value beside a refused end that may have merged into it.
+        :raises ProbeFork: When the verdict keeps an end whose completion
+            refuses: the refusal is that reading's.
         """
         kept = self._kept_pick(self._picks(two), side_of)
         if kept is None:
             raise two
+        refusal = two.refused.get(kept[0])
+        if refusal is not None:
+            raise ProbeFork(
+                f"island {two.name!r}: the kept end refuses", self.pos
+            ) from refusal
+        if two.refused and not kept[1]:  # a refused reading may have merged into it
+            raise two
         return kept
 
     def _picks(self, two: IslandEnds) -> list[tuple[int, list[Carry]]]:
-        """Each completion of ``two`` as ``(end, values)``, shortest first."""
-        picks: list[tuple[int, list[Carry]]] = []
+        """Each completion of ``two`` as ``(end, values)``, shortest first; a
+        refused end with no values."""
+        picks: list[tuple[int, list[Carry]]] = [(end, []) for end in two.refused]
         for tree, end, built in two.ends:
             value = self._island_value(two.name, tree, built)
             picks.append((end, [value.value] if isinstance(value, Completed) else []))
+        if two.refused:
+            picks.sort(key=lambda pick: pick[0])
         return picks
 
     def _kept_pick(

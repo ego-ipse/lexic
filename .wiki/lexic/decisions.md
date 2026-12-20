@@ -75,6 +75,29 @@ whole-input-only read compared none of its productions there:
 `root ::= z ";"` / `z ::= z "a" | p | q | ";"` / `p ::= "a"` / `q ::= "a"`
 over `a;` spliced `Q('a')` where Earley refuses.
 
+**An island's refusal belongs to the reading that refuses.** Comparing every
+production at the kept end makes an island refuse a span it derives two ways,
+but that refusal answers only for a parse that keeps that end. So the
+refusal is raised where a reading could keep it, and nowhere else:
+
+- **An end the occurrence cannot go on from is in no parse.** When the
+  island's longest completion refuses at an end its continuation rejects —
+  the next character, or one of its windows; at the end of the input, the
+  EOF sentinel (`islands._goes_on`, the test `_admitted` asks of a
+  shorter end) — the refusal is a miss, and among several ends that end is
+  dropped. `root ::= [a;]+ x* | y+` / `x ::= [a;]* | y [ab]*` /
+  `y ::= [ab]? | z+ [ab]*` / `z ::= "a"` over `a;`: the audit's island `y+`
+  refused at end 1, where only end of input may follow.
+- **An end it can go on from is a reading, and the verdict decides.** A
+  refusing end stays one of the island's ends (`IslandEnds.refused`), read
+  with no value of its own; `Verdicts._kept_end` raises its refusal only if
+  the decider keeps that end. `root ::= x? "ab"` / `x ::= z?` /
+  `z ::= [a;]+ | x x+` over `aab`: `x` refuses at end 2, which its
+  over-approximate continuation admits but the parse cannot go on from, so
+  the verdict keeps end 1. Inside a live-set reading a refused end keeps the
+  undecidable fork, and so does a kept end that built nothing beside a
+  refused one: a reading with no value could rank, or merge, as a model.
+
 **The forest already records where to look.** A key packing more than one family
 IS an ambiguity point (Scott 2008), so the question is answered by a walk rather
 than by enumerating derivations and hoping the interesting one comes early. One

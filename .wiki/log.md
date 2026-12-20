@@ -3087,3 +3087,10 @@ arm's bare floor. The live-set entry: a terminal attempt
 boundary splits a reading, and a span check is a set question. `CLAUDE.md`
 layout: `core/loopback.py`, `program/deferral.py`, `runtime/kernel/driver.py`,
 `runtime/kernel/deferral/`.
+
+## An island's refusal belongs to the reading that refuses (2026-12-20)
+
+`decisions.md` gains the entry under the island sibling comparison: a
+refusal at an end the island's occurrence cannot go on from is a miss, and a
+refusing end it can go on from is a reading whose refusal the verdict raises
+only where it keeps that end, with both witnesses.

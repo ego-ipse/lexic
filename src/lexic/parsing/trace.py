@@ -74,7 +74,7 @@ __all__ = [
     "WatchedNestingKernel",
     "WatchedRun",
     "watch",
-    "watched_deferring",
+    "watched_deferring_kernels",
 ]
 
 SCAN, PROBE, ROLLBACK, GATE = "scan", "probe", "rollback", "gate"
@@ -321,14 +321,14 @@ class WatchedNestingKernel[M](WatchedKernel[M], NestingKernel[M]):
     __slots__ = ()
 
 
-def watched_deferring() -> tuple[type[WatchedKernel], type[WatchedKernel]]:
+def watched_deferring_kernels() -> tuple[type[WatchedKernel], type[WatchedKernel]]:
     """The watched deferring pair (:mod:`~lexic.parsing.trace_deferral`)."""
     home = import_module("lexic.parsing.trace_deferral")
     return home.WatchedDeferringKernel, home.WatchedDeferringNestingKernel
 
 
 WATCHED: KernelFamily[WatchedKernel] = KernelFamily(
-    WatchedKernel, WatchedNestingKernel, watched_deferring
+    WatchedKernel, WatchedNestingKernel, watched_deferring_kernels
 )
 """The watched kernels, picked as the unwatched ones are."""
 

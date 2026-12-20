@@ -19,7 +19,9 @@ because their groups write the cursor's own state.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from bisect import bisect_left
+from collections.abc import Callable, Mapping, Sequence
+from types import MappingProxyType
 from typing import Any, NamedTuple
 
 from lexic.exceptions import LexicError
@@ -51,6 +53,7 @@ from lexic.parsing.earley.kernel.tables.records import ParserTables
 from lexic.parsing.earley.resume import WindowKernel
 from lexic.parsing.pda.analysis.gates.windows import Pref
 from lexic.parsing.pda.compiler.program.gating import (
+    FlatWindow,
     continuation_windows,
     window_admits,
 )
@@ -142,38 +145,32 @@ class IslandPolicy[M](NamedTuple):
         )
 
 
-def _unsettled_ends[M](
-    kern: Kernel, end: int, text: str, pos: int, policy: IslandPolicy[M]
+def _admitted(
+    ends: Sequence[int],
+    text: str,
+    pos: int,
+    follow: CharSet,
+    windows: tuple[FlatWindow, ...],
 ) -> list[int]:
-    """The shorter completion ends this window cannot settle against.
+    """The ``ends`` an island's occurrence at ``pos`` can go on from: its
+    continuation ``follow`` admits the next character, and one of its
+    ``windows``. Asked only with a continuation, and only of ends short of
+    the input's end.
 
-    Asked after every window rather than only after the climb, and that is
-    sound because **completion ends only accumulate as the window grows**: a
-    derivation over a prefix survives every longer window, so an alternative
-    found at 256 characters is an alternative at every width, and the longest
-    end is non-decreasing. Early checking can MISS a later-appearing
-    alternative — the next window asks again — but it cannot invent one.
+    The climb asks it of the shorter completion ends after every window
+    rather than only after the last, which is sound because **completion
+    ends only accumulate as the window grows**: a derivation over a prefix
+    survives every longer window, so an alternative found at 256 characters is
+    an alternative at every width, and the longest end is non-decreasing.
+    Asking early can MISS a later-appearing alternative — the next window asks
+    again — but it cannot invent one.
 
-    :param kern: The window's finished kernel.
-    :param end: The longest completion's end over this window.
-    :param text: The full input.
-    :param pos: Where the island opened.
-    :param policy: Carries the occurrence continuation, one character deep
-        (``follow``) and a few deep (``windows``); the deeper one is asked only
-        where the first admits the next character.
-    :returns: The shorter ends, ascending; empty when every one of them is
-        refused by the continuation and longest-match is still a defined answer.
+    :returns: The admitted ends, in ``ends``' order.
     """
-    follow = policy.follow
-    if follow is None:
-        return []  # no continuation evidence: plain longest-match
-    windows = continuation_windows(policy.windows)
     return [
         alt
-        for alt in start_completion_ends(kern)
-        if alt < end
-        and follow.has(text[pos + alt])
-        and window_admits(text, pos + alt, windows)
+        for alt in ends
+        if follow.has(text[pos + alt]) and window_admits(text, pos + alt, windows)
     ]
 
 
@@ -248,7 +245,9 @@ def island_parse(
     :returns: ``(tree, end, value)`` — the derivation, its consumed length,
         and the completed value when the settle step already built one
         (``None`` when it did not, and the caller completes the tree itself).
-    :raises PdaFail: When the island completes over no window.
+    :raises PdaFail: When the island completes over no window, or refuses
+        at an end its occurrence cannot go on from (:func:`_goes_on`): no
+        parse continues there, so the refusal is a miss.
     :raises ProbeFork: When a shorter completion could compose with the caller.
     :raises IslandRefusal: On an ambiguous island with no resolver.
         The round-trip invariant cannot catch a wrong choice here:
@@ -258,27 +257,95 @@ def island_parse(
     exact = policy.window is not None
     window = ISLAND_WINDOW if policy.window is None else policy.window
     kern = island_run(tables, text, pos, min(window, remaining), policy.delegates)
+    follow = policy.follow
     alts: list[int] = []
     while True:
         best = longest_start_completion(kern)
-        if best is not None:
-            alts = _unsettled_ends(kern, best[1], text, pos, policy)
+        if best is not None and follow is not None:
+            ends = start_completion_ends(kern)
+            windows = continuation_windows(policy.windows)
+            alts = _admitted(
+                ends[: bisect_left(ends, best[1])], text, pos, follow, windows
+            )
         if exact or window >= remaining or not kern.live:
             break
         window *= 2
         kern.grow(min(window, remaining))
     if best is None:
         raise PdaFail(f"island {name!r}: no match at {pos}", pos)
-    if alts:
-        items = start_completions(kern)
+    if not alts:
         try:
-            ends = tuple(
-                _decoded(kern, (items[alt], alt), name, policy) for alt in alts
-            ) + (_decoded(kern, best, name, policy),)
+            return _decoded(kern, best, name, policy)
+        except IslandRefusal:
+            if _goes_on(text, pos, best[1], policy):
+                raise
+        raise PdaFail(f"island {name!r} at {pos}: refuses where it cannot end", pos)
+    return _settled_ends(Climb(kern, best, alts), text, pos, name, policy)
+
+
+class Climb(NamedTuple):
+    """A window climb whose longest completion leaves shorter ends unsettled.
+
+    :ivar kern: The finished kernel.
+    :ivar best: The longest completion, ``(item, end)``.
+    :ivar alts: The shorter ends its occurrence can go on from, ascending.
+    """
+
+    kern: Kernel
+    best: tuple[int, int]
+    alts: list[int]
+
+
+def _settled_ends(
+    climb: Climb, text: str, pos: int, name: str, policy: IslandPolicy
+) -> Extent:
+    """The one end of ``climb`` the occurrence can go on from, decoded.
+
+    A longest end the occurrence cannot go on from is dropped where it
+    refuses: it is in no parse. Any other end that refuses stays an end, its
+    refusal the verdict's to raise if it keeps that end.
+
+    :raises IslandEnds: Where more than one end is left.
+    :raises ProbeFork: Where the one end left refuses: a parse past it may
+        keep it or die, which only the gated engine can tell here — or where an
+        end builds nothing.
+    """
+    kern, best, alts = climb
+    items = start_completions(kern)
+    ends: list[Extent] = []
+    refused: dict[int, IslandRefusal] = {}
+    for one in [*((items[alt], alt) for alt in alts), best]:
+        try:
+            ends.append(_decoded(kern, one, name, policy))
+        except IslandRefusal as refusal:
+            if one is best and not _goes_on(text, pos, best[1], policy):
+                continue  # the longest end is in no parse: its refusal decides nothing
+            refused[one[1]] = refusal.with_traceback(None)
         except LexicError, PdaFail:  # a completion that builds nothing is no answer
             raise _two_ends(name, pos, alts[0], best[1]) from None
-        raise IslandEnds(name, pos, ends)
-    return _decoded(kern, best, name, policy)
+    if len(ends) + len(refused) > 1:
+        raise IslandEnds(name, pos, tuple(ends), refused)
+    if refused:  # only the parse past the island can tell whether that end is kept
+        ((end, refusal),) = refused.items()
+        raise ProbeFork(
+            f"island {name!r} at {pos}: its one followable end {end} refuses", pos
+        ) from refusal
+    return ends[0]
+
+
+def _goes_on(text: str, pos: int, end: int, policy: IslandPolicy) -> bool:
+    """Whether the occurrence of an island opened at ``pos`` may go on from
+    its end ``end``: by the test a shorter end passes (:func:`_admitted`) — at
+    the end of the input, where the continuation holds the EOF sentinel;
+    always, with no continuation evidence. A completion it cannot go on from
+    is in no parse, so a refusal there decides nothing."""
+    follow = policy.follow
+    if follow is None:
+        return True
+    if pos + end >= len(text):
+        return follow.has("")
+    windows = continuation_windows(policy.windows)
+    return bool(_admitted((end,), text, pos, follow, windows))
 
 
 type Extent = tuple[ParseTree, int, CompletionResult[Any] | None]
@@ -298,19 +365,30 @@ class IslandEnds(ProbeFork):
 
     :ivar name: The island rule.
     :ivar ends: The completions, each an :data:`Extent`, shortest first.
+    :ivar refused: The ends whose completion refuses, each with its refusal:
+        a reading with no value of its own, which refuses only where the
+        verdict keeps it.
     :ivar sink: The list the island was asked to report into, where no item of
         a frame owns it — set by the site that could not place it.
     :ivar root: The clone of the attempt sub-run the island is the whole
         outcome of — its sink was that sub-run's holder — or ``None``.
     """
 
-    __slots__ = ("name", "ends", "sink", "root")
+    __slots__ = ("name", "ends", "refused", "sink", "root")
 
-    def __init__(self, name: str, pos: int, ends: tuple[Extent, ...]) -> None:
-        """Bind the island and its completions at ``pos``."""
-        super().__init__(_two_ends(name, pos, ends[0][1], ends[-1][1]).args[0], pos)
+    def __init__(
+        self,
+        name: str,
+        pos: int,
+        ends: tuple[Extent, ...],
+        refused: Mapping[int, IslandRefusal] = MappingProxyType({}),
+    ) -> None:
+        """Bind the island, its completions and its refusing ends at ``pos``."""
+        spans = sorted([*(extent[1] for extent in ends), *refused])
+        super().__init__(_two_ends(name, pos, spans[0], spans[-1]).args[0], pos)
         self.name = name
         self.ends = ends
+        self.refused = refused
         self.sink: list[Any] | None = None
         self.root: Any = None
 

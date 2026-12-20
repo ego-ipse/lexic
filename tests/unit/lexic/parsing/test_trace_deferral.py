@@ -1,7 +1,7 @@
 """Tests for lexic.parsing.trace_deferral — the watched deferring kernels.
 
 The watched family loads these two only when a watched parse defers
-(:func:`~lexic.parsing.trace.watched_deferring`); each is the watched account
+(:func:`~lexic.parsing.trace.watched_deferring_kernels`); each is the watched account
 over the deferral's chain, as its unwatched twin is the plain account over it.
 """
 
@@ -13,7 +13,7 @@ from lexic.parsing.pda.runtime.kernel.deferral.parks import DEFERRING_SLOTS
 from lexic.parsing.pda.runtime.kernel.driver import PdaKernel
 from lexic.parsing.pda.runtime.kernel.kernel import kernel_for, pda_model
 from lexic.parsing.products import model_product
-from lexic.parsing.trace import WATCHED, WatchedKernel, watch, watched_deferring
+from lexic.parsing.trace import WATCHED, WatchedKernel, watch, watched_deferring_kernels
 from lexic.parsing.trace_deferral import (
     WatchedDeferringKernel,
     WatchedDeferringNestingKernel,
@@ -26,7 +26,7 @@ SEPARATED = 'root ::= "<" line ("\\\\" "n" (line | num))* ">"\n' + _LINE
 
 def test_the_watched_family_loads_exactly_this_pair() -> None:
     """The loader answers the two kernels defined here, plain one first."""
-    assert watched_deferring() == (
+    assert watched_deferring_kernels() == (
         WatchedDeferringKernel,
         WatchedDeferringNestingKernel,
     )
