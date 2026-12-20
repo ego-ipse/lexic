@@ -44,6 +44,7 @@ from lexic.parsing.pda.runtime.build import (
 from lexic.parsing.pda.runtime.islands import IslandPolicy
 from lexic.parsing.pda.runtime.kernel.verdicts.floors import (
     PENDING,
+    SPANNED,
     Floors,
 )
 
@@ -103,13 +104,17 @@ class Sides[Carry](Floors[Carry]):
             root, floors = self._inherited_floors(outer, forked, remap)
         for frame in self.stack:
             if frame.clone.sub_root:
-                found_root, found = self._side_floors(forked)
+                found_root, found, below = self._side_floors(forked)
                 # An entry the side's own drive started at the bottom replaced
                 # the one it inherited: its winner is the side's root.
                 if outer is None or (found and found[0][0] == 0):
                     root = found_root
                 if found:  # the stack re-reads its own sub-runs: none twice
-                    floors = [floor for floor in floors if floor[0] < found[0][0]]
+                    floors = (
+                        [floor for floor in floors if floor[0] < found[0][0]]
+                        if below
+                        else []  # a span check's side ends at the check: nothing below
+                    )
                 floors += found
                 break
         routes = None if self._routes is None else self._routes.forked(forked)
@@ -255,30 +260,46 @@ class Sides[Carry](Floors[Carry]):
 
     def _side_floors(
         self, forked: list[Frame[Carry]]
-    ) -> tuple[list[Carry], list[Floor]]:
+    ) -> tuple[list[Carry], list[Floor], bool]:
         """The attempt sub-runs the live stack is inside, as ``forked`` settles
-        them, and the root output it completes into.
+        them, the root output it completes into, and whether the floors a side
+        inherits stand below them — not under a span check, whose side ends at
+        the check.
 
-        A sub-run's root frame carries its start (:meth:`_attempt_run`), read
-        only on a clone that can root one (``sub_root``); the rest is read off
-        the frame below it (:meth:`_floors_at`). A sub-run at the bottom of the
-        stack is an entry of the start clone, whose winner splices into the
-        run's own holder, so the side's root output is a list of its own.
+        A sub-run's root frame carries its start (:meth:`_attempt_run`), a
+        position for an entry's or an iteration's run and a mark below zero for
+        an audit's or a span check's, whose record is on the caches
+        (:meth:`_audit_at`); read only on a clone that can root one
+        (``sub_root``). The rest is read off the frame below it
+        (:meth:`_floors_at`). A sub-run at the bottom of the stack is an entry
+        of the start clone, whose winner splices into the run's own holder, so
+        the side's root output is a list of its own.
 
         :raises ProbeFork: On a sub-run no side settles (:meth:`_audit_at`), or
             one the stack does not attribute to exactly one caller.
         """
         root = forked[0].out
         floors: list[Floor] = []
+        below = True
         for depth, frame in enumerate(self.stack):
             if not frame.clone.sub_root:
                 continue
             start = getattr(frame, "start", None)
             if start is None:
                 continue
-            audit = self._audit_at(depth, start)
-            pos = start if audit is None else audit[3]
             holder, live = forked[depth].out, frame.out
+            audit = None
+            pos = start
+            if start < 0:
+                audit = self._audit_at(depth)
+                pos = audit[3]
+                if audit[5] is SPANNED:
+                    # a span check's root: its record names the check, and its
+                    # side ends there, so it is the side's one floor
+                    check = (audit[1], [], audit[2], audit[4], SPANNED)
+                    floors = [(depth, pos, holder, live, None, check)]
+                    below = False
+                    continue
             if depth > 0:
                 found = self._floors_at(depth, pos, holder, live, forked[depth - 1])
             else:
@@ -290,7 +311,7 @@ class Sides[Carry](Floors[Carry]):
                     (0, pos, holder, live, None, (owner[0], root, owner[1], None, None))
                 ]
             floors += found if audit is None else auditing(found, audit)
-        return root, floors
+        return root, floors, below
 
     def _inherited_floors(
         self,
@@ -324,17 +345,11 @@ class Sides[Carry](Floors[Carry]):
             floors.append((depth, start, copy, [*live, *before], mine, entry))
         return carried(outer[3])[0], floors
 
-    def _audit_at(self, depth: int, start: int) -> Audit | None:
-        """The live audit whose sub-run roots at ``depth``, or ``None`` when the
-        sub-run there is no audit's (``start`` is a position).
+    def _audit_at(self, depth: int) -> Audit:
+        """The live audit — or span check — whose sub-run roots at ``depth``.
 
-        :raises ProbeFork: On :meth:`_spanned`'s sub-run, which no side
-            settles, or an audit with no record.
+        :raises ProbeFork: An audit with no record.
         """
-        if start >= 0:
-            return None
-        if start != -1:
-            raise ProbeFork(f"probe side: inside a span check at {self.pos}", self.pos)
         for audit in self._caches.audits:
             if audit[0] == depth:
                 return audit

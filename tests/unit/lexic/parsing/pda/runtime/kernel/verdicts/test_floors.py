@@ -23,6 +23,7 @@ from lexic.parsing.pda.runtime.kernel.verdicts.floors import (
     PENDING,
     UNSEEN,
     Floors,
+    next_stop,
     pending,
 )
 from tests.unit.lexic.parsing.pda.runtime.flat_support import flat_arm, flat_clone
@@ -110,6 +111,32 @@ def test_pending_counts_the_prefix_only(ledger: list[int], expected: int) -> Non
     ``PENDING`` is still on the stack: a pending entry past a recorded one or
     an unseen one is not counted."""
     assert pending(ledger) == expected
+
+
+def _floor_at(depth: int) -> tuple:
+    """A floor record rooted at ``depth``; only its depth is read."""
+    return (depth, 0, [], [], None, None)
+
+
+@pytest.mark.parametrize(
+    ("floors", "ledger", "depth", "expected"),
+    [
+        ([], None, 4, -1),
+        ([_floor_at(1), _floor_at(3)], None, 4, 3),
+        ([], [PENDING] * 5, 4, 3),
+        ([_floor_at(3)], [PENDING] * 5, 4, 3),
+        ([_floor_at(1)], [PENDING] * 5, 4, 3),
+        ([_floor_at(4)], [PENDING] * 5, 4, 4),
+    ],
+    ids=["none", "innermost-floor", "ledger", "both-agree", "ledger-deeper", "same"],
+)
+def test_the_next_stop_is_the_innermost_floor_or_one_frame_out(
+    floors: list, ledger: list[int] | None, depth: int, expected: int
+) -> None:
+    """With no ledger the drive stops at the innermost floor; keeping one it
+    steps one copied frame out, unless a floor stands deeper — two sub-runs
+    rooted at the depth it just stopped at included."""
+    assert next_stop(floors, ledger, depth) == expected
 
 
 # ── the drive ───────────────────────────────────────────────────────────────

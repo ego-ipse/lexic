@@ -613,11 +613,9 @@ class PdaCompiler(IrLeaf[IrSelf, IrSelf]):
         decided = self.runs.gate(items, idx)
         if decided is None:
             decided = Decided(first.subtract(cont), None)
-        return (
-            StopGate(decided.run)
-            if decided.windows is None
-            else KTupleGate(decided.windows)
-        )
+        if decided.windows is not None:
+            return KTupleGate(decided.windows)
+        return StopGate(decided.run, analysis.taxonomy.loops.deferred.get(id(item)))
 
 
 # ── the artifact ───────────────────────────────────────────────────────────

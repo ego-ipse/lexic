@@ -31,11 +31,13 @@ from lexic.parsing.pda.compiler.program.opcodes import (
 )
 from lexic.parsing.pda.compiler.specs import IslandPayload
 from lexic.parsing.pda.core.errors import IslandRefusal, PdaFail, ProbeFork, Suspended
-from lexic.parsing.pda.runtime.admission import admitted, composes
+from lexic.parsing.pda.runtime.admission import Side, admitted, composes
 from lexic.parsing.pda.runtime.build import (
     Frame,
 )
 from lexic.parsing.pda.runtime.islands import IslandEnds, claim_ends
+from lexic.parsing.pda.runtime.kernel.verdicts.floors import SPANNED
+from lexic.parsing.pda.runtime.kernel.verdicts.liveset import Split
 from lexic.parsing.pda.runtime.kernel.verdicts.verdicts import Verdicts
 from lexic.parsing.pda.runtime.matchers import REST_ADMITS, REST_ADMITS_HARD
 
@@ -244,8 +246,8 @@ class Attempting[Carry](Verdicts[Carry]):
         follow, entries = clone.attempt
         pos = self.pos
         char = self.text[pos : pos + 1]
-        if got and not composes(follow, self.text, got[0]):
-            got = None
+        if got is not None and not composes(follow, self.text, got[0]):
+            got = (self._other_ends(got, follow) or (None,))[0]
         for idx in range(len(entries) if got else ran + 1, len(entries)):
             # `admission.admitted`, read in place: the attempt's hottest test
             chars, negated, prefix, window, sub = entries[idx]
@@ -267,15 +269,9 @@ class Attempting[Carry](Verdicts[Carry]):
                 raise
             if got is not None:
                 if not composes(follow, self.text, got[0]):
-                    # It parses, but its own next character is outside the
-                    # rule's FOLLOW, so no context can extend this reading —
-                    # a dead arm, not a candidate. Committing would hand the
-                    # audit a winner that cannot win, and the audit would then
-                    # refuse a longer sibling that CAN (`"#" | "##"` before a
-                    # heading's space). FOLLOW over-approximates, so a skip
-                    # here drops only arms that are provably dead.
-                    got = None
-                    continue
+                    got = (self._other_ends(got, follow) or (None,))[0]
+                    if got is None:
+                        continue
                 ran = idx
                 break
         if got is None:
@@ -285,6 +281,21 @@ class Attempting[Carry](Verdicts[Carry]):
         except Suspended:  # an audited entry's: the kept arm splices into `out`
             Suspended.splicing_into(out)
             raise
+
+    def _other_ends(
+        self, got: tuple[int, list[Carry]], follow: Any
+    ) -> tuple[tuple[int, list[Carry]], ...]:
+        """The other outcomes an entry's run could end with, best first, where
+        its success ``got`` does not compose: it parses, but its own next
+        character is outside the rule's FOLLOW, so no context can extend this
+        reading — a dead arm, not a candidate. Committing would hand the audit
+        a winner that cannot win, and the audit would then refuse a longer
+        sibling that CAN (``"#" | "##"`` before a heading's space). FOLLOW
+        over-approximates, so this drops only arms that are provably dead.
+        This kernel holds no other end; one that parked the run's stops
+        answers with the latest that composes."""
+        del got, follow
+        return ()
 
     def _hand_ends(
         self, sub: FlatClone[Carry], rest: tuple[Any, ...], out: list[Carry]
@@ -451,14 +462,17 @@ class Attempting[Carry](Verdicts[Carry]):
                 return False
             raise value_question(pos, end)
         if alt > end:
-            spanned = self._spanned(sub, pos, end)
-            if spanned is not None and not same_value(spanned, won[1]):
-                raise value_question(pos, end)
+            for spanned in self._spanned(sub, pos, end, clone):
+                if not same_value(spanned, won[1]):
+                    raise value_question(pos, end)
         return composes(clone.attempt[0], self.text, alt)
 
-    def _spanned(self, sub: FlatClone, pos: int, end: int) -> list[Carry] | None:
-        """What ``sub`` builds where it also derives exactly ``[pos, end)``, or
-        ``None`` where it does not.
+    def _spanned(
+        self, sub: FlatClone, pos: int, end: int, clone: FlatClone
+    ) -> list[list[Carry]]:
+        """What ``sub`` — entry of ``clone`` — builds where it also derives
+        exactly ``[pos, end)``: one value list per carving that does, none
+        where none does.
 
         An arm has a FAMILY of extents, not one: :meth:`_attempt_run` reports
         only the greedy member, so an arm that overshoots the winner may still
@@ -470,6 +484,13 @@ class Attempting[Carry](Verdicts[Carry]):
         there; a completed parse of a prefix is a genuine derivation of it, so
         the answer cannot be a false positive. Only reachable when the greedy
         extent OVERSHOOTS — an arm that stopped short could not reach ``end``.
+
+        A boundary inside the run that taking and stopping are both viable at
+        splits it (:class:`~.liveset.Split`), as it splits a reading: the
+        check is then a set question, every carving driven to the cut text's
+        end (:meth:`_spanned_set`), and the record on the caches is what a
+        side forked inside reads to settle the run as the check does
+        (:data:`~.floors.SPANNED`).
         """
         whole, caches = self.text, self._caches
         scope = caches.scope
@@ -478,12 +499,34 @@ class Attempting[Carry](Verdicts[Carry]):
         # back below, so nothing it starts may be settled past that.
         catching, caches.scope.catching = caches.scope.catching, 0
         self.text = whole[:end]
+        answers: list[list[Carry]] = []
+        idx = next(k for k, entry in enumerate(clone.attempt[1]) if entry[-1] is sub)
+        caches.audits.append(
+            (len(self.stack), clone, idx, pos, (end, answers), SPANNED)
+        )
         try:
             bounded = self._attempt_run(sub, pos, -2)
+            if bounded is not None and bounded[0] == end:
+                answers.append(bounded[1])
+        except Split as split:
+            self._spanned_set(split.children)
         finally:
+            caches.audits.pop()
             self.text, scope.cut = whole, cut
             caches.scope.catching = catching
-        return bounded[1] if bounded is not None and bounded[0] == end else None
+        return answers
+
+    def _spanned_set(self, sides: list[Side]) -> None:
+        """A span check's carvings, each driven to the cut text's end: one that
+        completes the sub-run there records its values at the check's floor
+        (:data:`~.floors.SPANNED`), one that splits again adds its children,
+        one that dies records nothing."""
+        work = list(sides)
+        while work:
+            try:
+                self._advance(work.pop(), -1)
+            except Split as split:
+                work.extend(split.children)
 
     def _attempt_run(
         self, sub: FlatClone[Carry], pos: int, mark: int
@@ -507,8 +550,9 @@ class Attempting[Carry](Verdicts[Carry]):
         (:attr:`~lexic.parsing.pda.runtime.build.Frame.start`): the one fact a
         boundary forked inside it cannot read off the stack, so a side can
         settle the sub-run as its caller here would (:meth:`_side_floors`).
-        Only where the program can fork (``sub_root``): elsewhere nothing reads
-        it, and the store is most of what the mark costs.
+        Only where the program can fork (``sub_root``) or a park can name the
+        root (``park_root``), folded into ``marks_start``: elsewhere nothing
+        reads it, and the store is most of what the mark costs.
 
         The sub-run drives through :meth:`_sub_drive`: the kernel's plain
         drive, or in a program whose sub-runs nest past the in-place depth
@@ -531,7 +575,7 @@ class Attempting[Carry](Verdicts[Carry]):
         holder: list[Carry] = []
         try:
             if self._enter(sub, holder):
-                if sub.sub_root:
+                if sub.marks_start:
                     self.stack[floor].start = mark
                 self._sub_drive(floor)
             return self.pos, holder
@@ -556,6 +600,19 @@ class Attempting[Carry](Verdicts[Carry]):
             if len(self.stack) > floor:  # a completed drive left none above
                 del self.stack[floor:]
             self.pos = saved_pos
+        return self._missed(island, pos, sub, holder)
+
+    def _missed(
+        self,
+        island: IslandPayload | None,
+        pos: int,
+        sub: FlatClone[Carry],
+        _holder: list[Carry],
+    ) -> tuple[int, list[Carry]] | None:
+        """A sub-run that missed, unwound: the island's answer where one stole
+        the miss (:meth:`_stolen_at`), else nothing. The deferring kernel
+        answers first with a stop the sub-run's parks resume to, the values
+        in the sub-run's holder."""
         return None if island is None else self._stolen_back(island, pos, sub)
 
     def _stolen_at(self, floor: int) -> IslandPayload | None:

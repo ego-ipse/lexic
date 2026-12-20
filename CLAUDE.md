@@ -380,6 +380,7 @@ src/lexic/
           gating.py                What admits the next character — the gates and the selection over them
           lower.py                 Clone-set lowering
           opcodes.py               Runtime program vocabulary
+          deferral.py              Which items OWN a deferred loop's stops — the flattener's park points, and the parse-entry test
           bake/
             __init__.py            The build bake package marker
             lowering.py            The per-shape build tail — one callable composed once, at bake
@@ -392,6 +393,7 @@ src/lexic/
         __init__.py                Shared PDA leaves — CharSet, the ScanGate scanner, PdaFail
         charsets.py                CharSet — polarity-aware co-finite character sets
         errors.py                  PdaFail — the predictive-parse failure signal, shared across the PDA
+        loopback.py                Loopback — what a deferred loop's next iteration takes, and the windows a stop heads
         scanner.py                 Structured-noise recognizer — the folding-aware P3/P5 scanner substrate
       runtime/
         __init__.py                The fused predictive runtime — execute the compiled tables
@@ -403,6 +405,12 @@ src/lexic/
           __init__.py              the group's package marker
           attempt_inline.py        Frame-less attempt-aware value-string loops
           decisions.py             The attempt/probe method group — the kernel's decision half
+          driver.py                The fused predictive driver — PdaKernel and its counted NestingKernel variant
+          deferral/                The deferral — the parks a deferred take leaves, and the stops they resume
+            __init__.py            the group's package marker
+            parks.py               Park records — the snapshot by reference, its copies, keys and the deferral's state
+            resume.py              Resuming — a death takes the parks its scope owns, re-runs each stop and drives on
+            deferring.py           Deferring — the park points, death sites and live-set lanes on the kernel's attempt and span paths
           verdicts/                Boundary decisions — the verdict, the sides it is asked on, and what settles them
             __init__.py            the group's package marker
             floors.py              Floors — attempt sub-runs settled where their frames drain back to, as their caller would
@@ -410,7 +418,7 @@ src/lexic/
             sides.py               Boundary sides — the stack copies a verdict is asked on, and the sub-runs they settle
             verdicts.py            The boundary verdict — take, stop or fork, ranked by the decider
           execution.py             Leaf execution, island delegation, and completion
-          kernel.py                Fused predictive runtime + `pda_model` entry — parses text to a model, no ParseTree
+          kernel.py                The parse entry — the kernel family, picked per program and per text; `pda_model`
 tests/
   unit/lexic/           structural mirror of src/lexic/
   integration/lexic/    cross-module, grouped by what a test DEFENDS:

@@ -1273,8 +1273,57 @@ hard, so its rule islands and Earley answers:
    EXTEND of the rule is disjoint from its FOLLOW. Every carving then builds the
    same model.
 
-**A deferred stop-set that meets a loopback is filed hard**
-(`conflicts.defer_stop_set`): where a character of the loop's FIRST is in its
+**An unexited stop-set that meets a loopback runs longest, DEFERRED**
+(`conflicts.defer_stop_set`, the `unexited` branch). A loop with no hard exit
+in reach takes every character it can; where a character of its FIRST is a
+loopback — in the soft continuation and not the structural one, so only a
+repetition's next iteration takes it after the loop (vyx's `\` before ` n`
+under @lexical, where `nl-inner*` runs inside `inline-content`'s separated
+lines) — the longest take is right whenever its continuation completes and
+wrong only when that continuation dies, arbitrarily far right. No bounded
+lookahead decides it, and the decider's answer is: TAKE where some carving that
+takes completes, else the LATEST stop that completes. The analysis files the
+loopback (`LoopMarks.deferred`, `deferred_loopback`: the head characters, read
+through the rule's FOLLOW windows that start with one) and the stop-set is
+still granted; the flattener marks the frame-level item that OWNS the span —
+the span item whose frame-less descent reaches the loop, or the attempt-gated
+iteration with a leaf payload — and the items a repeated item inside the
+payload would also own are withheld (`program/deferral.py`, `mark_deferred`;
+`PdaProgram.deferral`, `FlatArm.deferred`, `FlatClone.park_root`). The parse
+entry (`kernel.kernel_for`) finds the candidate window positions once per text
+(`Loopback.positions`); a text with none runs the plain kernel and pays
+nothing. On a text with one the DEFERRING kernel (`runtime/kernel/deferral/`)
+runs: an owner whose committed span crosses a candidate PARKS a snapshot by
+reference (original frames, scalars, sink lengths, marks, audits, routes, and
+the live-set side it was made in); where the take dies — the run, an attempt
+sub-run that owns the park, a non-composing entry, a reading of the live set —
+the parks are resumed youngest first, each at its latest candidate first: the
+snapshot copied, the owner re-run against the text cut there, the floors read
+back, and the drive gone on from the commit. A park lives exactly as long as
+the sub-run that made it is the one the parse keeps (a losing arm's, an
+audit's and a span check's die with it); a park whose control state has died
+at every cut is dead at its take, and a drained state proven dead once is a
+lookup for the next cut that drains to it. The kernel family is four — plain,
+nesting, deferring, deferring-nesting — the two deferring kernels one class
+apart by the counted drive, and the plain kernel carries none of the
+deferral's tests: its span match, iteration settle and attempt loop are the
+base's, bytecode-identical to a kernel without the deferral. The deferring
+kernel's per-span and per-iteration work sits in its own overrides of the
+span match and the iteration settle (one slot read on an owner arm, nothing
+elsewhere), the attempt's failing compose branch asks a hook for the other
+ends a kernel holds (`_other_ends`: none on the base kernel), the
+sub-run's miss hook (`_missed`) is the death site, where the resume stands in
+the nesting count as the sub-run did, and the live set's step loop is the
+base's: the deferring kernel's drive knows the step's readings by their sides
+(`SetState.readings`) and revives a dead reading's lane after the step, on
+the reading's own way. A fork reads a span check's floor on the audit path
+alone (a root marked below zero), which the base kernel already walked. A park seeded into an arm's side — the sides of an attempt's arm
+rank — settles the ranked arm's floor bare on resume (`RANKED`): the set's
+sides ARE the arms, so no entry is tried or audited again, and the resumed arm
+is that side's own continuation. Nothing on this path goes to Earley.
+
+**A deferred stop-set that meets a loopback is filed hard** where the loop has
+an exit (`conflicts.defer_stop_set`, the exited branch): where a character of the loop's FIRST is in its
 soft continuation and not its structural one, only a repetition's next
 iteration takes it after the loop, so the stop at it may be the carving that
 completes, and a longest take's span check cannot see past the rule. The rule
@@ -1489,6 +1538,28 @@ boundary, so a program with no item gated `GATE_ATTEMPT` flags no clone
 reading rather than resolving greedily (*"A both-viable boundary is settled by a
 live set of its readings"*), so every death and meeting in a set is certain.
 Completed readings meet on their roots, which the rank compares.
+
+**A terminal boundary splits a reading too, and a span check is a set
+question** (`Verdicts._span_both`, `matchers.span_ends`; `Attempting._spanned`,
+`floors.SPANNED`). A quantified literal or class whose attempt gate finds
+taking and stopping both viable has no sub-run to consult, so outside a
+reading it bails (`AttemptBoundary`); inside one it splits the reading as an
+attempted iteration's boundary does, one side per end the item can take from
+the boundary on, the ends where stopping is dead left out and the greedy end
+forced where every stop is. An audit's span check — the truncated re-run that
+asks whether an overshooting rival also derives the winner's span — is asked
+inside readings too, and a boundary inside it splits it the same way: the
+check is then a set question, every carving driven to the cut text's end, and
+a side forked inside settles the check's root at a floor of its own that
+records what completes exactly there and ends the side — it inherits no floor
+below the check, and its children keep a ledger exactly when the reading does,
+cut or not; the check's record on the caches (`_audit_at` reads it as it reads
+an audit's) is what names that floor. **Why:** the deferral opens carvings the greedy path never drove — an
+arm cut at a loopback, its rivals ranked again — and a reading that refused
+on a terminal boundary, or a span check no side could fork inside, turned a
+correct answer into a decline. Both are the question the iteration boundary
+already answers by splitting, so they split; a split that cannot be ranked
+still refuses, as every split does.
 
 **Values compare by class and fields** (`same_value`), at a convergence and at
 end of input alike. Sides converged mid-parse on one control state cannot build

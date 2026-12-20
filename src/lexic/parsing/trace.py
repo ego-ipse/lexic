@@ -39,6 +39,7 @@ complete without instrumenting it.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from importlib import import_module
 from typing import ClassVar, Self
 
 from lexic.ir import IrNamedTuple, IrSeq, IrSpan
@@ -52,6 +53,7 @@ from lexic.parsing.pda.core.errors import PdaFail
 from lexic.parsing.pda.runtime.admission import Side
 from lexic.parsing.pda.runtime.build import Frame
 from lexic.parsing.pda.runtime.kernel.kernel import (
+    KernelFamily,
     NestingKernel,
     PdaKernel,
     kernel_for,
@@ -65,12 +67,14 @@ __all__ = [
     "GATE",
     "TRACE_CAP",
     "TRACE_KINDS",
+    "WATCHED",
     "Trace",
     "TraceEvent",
     "WatchedKernel",
     "WatchedNestingKernel",
     "WatchedRun",
     "watch",
+    "watched_deferring",
 ]
 
 SCAN, PROBE, ROLLBACK, GATE = "scan", "probe", "rollback", "gate"
@@ -317,6 +321,18 @@ class WatchedNestingKernel[M](WatchedKernel[M], NestingKernel[M]):
     __slots__ = ()
 
 
+def watched_deferring() -> tuple[type[WatchedKernel], type[WatchedKernel]]:
+    """The watched deferring pair (:mod:`~lexic.parsing.trace_deferral`)."""
+    home = import_module("lexic.parsing.trace_deferral")
+    return home.WatchedDeferringKernel, home.WatchedDeferringNestingKernel
+
+
+WATCHED: KernelFamily[WatchedKernel] = KernelFamily(
+    WatchedKernel, WatchedNestingKernel, watched_deferring
+)
+"""The watched kernels, picked as the unwatched ones are."""
+
+
 def _gate_of(clone: FlatClone) -> str:
     """Which gate this clone's entry consults, in words, or ``""`` for none.
 
@@ -365,7 +381,7 @@ def watch[M](
         an exception: the predictive machine failing is what the compile seam
         retries on the gated engine, and it is the run most worth watching.
     """
-    watched = kernel_for(tables, WatchedKernel, WatchedNestingKernel)
+    watched = kernel_for(tables, text, WATCHED)
     kernel = watched(tables, text, executor, config=config)
     kernel.cap = cap
     derived = kernel.watched_run()

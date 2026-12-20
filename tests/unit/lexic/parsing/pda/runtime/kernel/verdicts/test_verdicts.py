@@ -18,15 +18,22 @@ from lexic.parsing.earley.kernel.tables.decider import LEFTMOST_LONGEST, Decider
 from lexic.parsing.pda.compiler.program.flatten import FlatArm, FlatClone
 from lexic.parsing.pda.compiler.program.opcodes import (
     BUILD_DISPATCH,
+    GATE_ATTEMPT,
+    OP_CC,
     OP_REF,
     OP_REF1,
 )
-from lexic.parsing.pda.core.errors import PdaFail, ProbeFork
+from lexic.parsing.pda.core.errors import AttemptBoundary, PdaFail, ProbeFork
 from lexic.parsing.pda.runtime import admission
 from lexic.parsing.pda.runtime.admission import Side
 from lexic.parsing.pda.runtime.build import Frame
 from lexic.parsing.pda.runtime.islands import IslandEnds
-from lexic.parsing.pda.runtime.kernel.kernel import PdaKernel, pda_model
+from lexic.parsing.pda.runtime.kernel.kernel import (
+    KERNELS,
+    PdaKernel,
+    kernel_for,
+    pda_model,
+)
 from lexic.parsing.pda.runtime.kernel.verdicts import verdicts
 from lexic.parsing.pda.runtime.kernel.verdicts.floors import PENDING, UNSEEN
 from lexic.parsing.pda.runtime.kernel.verdicts.liveset import Split
@@ -38,6 +45,7 @@ from lexic.parsing.pda.runtime.kernel.verdicts.verdicts import (
     Verdicts,
 )
 from lexic.parsing.pda.runtime.matchers import REST_ADMITS, REST_DEAD
+from lexic.parsing.products import earley_model
 from tests import parity_helpers
 from tests.paths import GROUND_TRUTH
 from tests.unit.lexic.parsing.parsing_helpers import Shortest
@@ -45,10 +53,14 @@ from tests.unit.lexic.parsing.pda.runtime.flat_support import flat_arm, flat_clo
 from tests.unit.lexic.parsing.pda.runtime.kernel.verdicts.side_support import (
     NOISE_RUNS,
     SECTIONS,
+    SPLIT_IN_A_CHECK,
+    SPLIT_IN_A_READING,
     completed_side,
     live_kernel,
+    span_tally,
 )
 from tests.unit.lexic.parsing.pda.runtime.pda_runtime_helpers import compiled_and_pda
+from tools.fuzz_census import classify
 
 
 def _raise(why: BaseException) -> None:
@@ -246,19 +258,26 @@ def _sides(
     stop: list[int],
     take: list[int],
     loops: tuple[int | None, int | None] = (None, None),
+    drained: tuple[FlatArm, FlatArm] | None = None,
 ) -> tuple[Side, Side]:
     """Two completed sides at ``kern``'s boundary with these ledgers, the
     boundary's loop ending at 2 on the stop side and at 5 on the take side.
     ``loops`` closes the parent's loop on each side at that end (``None``:
-    still open)."""
+    still open). Each side's last copy is of one boundary frame — one clone
+    and one arm — as a fork copies it; ``drained`` gives each side an arm
+    of its own instead, the two frames a resumed stop and a take drain."""
     arm = kern.stack[0].arm
+    boundary = flat_clone()
+    arms = drained if drained is not None else (flat_arm(1), flat_arm(1))
+    if drained is None:
+        arms = (arms[0], arms[0])
     pairs = []
-    for ledger, loop_end, closed in zip((stop, take), (2, 5), loops):
+    for ledger, loop_end, closed, last in zip((stop, take), (2, 5), loops, arms):
         mine = Frame(arm, [], flat_clone(), 0)
         mine.ends = [-1] * (arm.n + 1)
         if closed is not None:
             mine.i, mine.ends[1] = 1, closed
-        copy = Frame(flat_arm(1), [], flat_clone(), 0)
+        copy = Frame(last, [], boundary, 0)
         copy.ends = [-1, loop_end]
         pairs.append(([], 10, None, [], [], ledger, [mine, copy], ()))
     return pairs[0], pairs[1]
@@ -294,6 +313,39 @@ def test_frames_completing_alike_leave_the_boundarys_loop_end(
     differing step is the boundary's own loop: it ends at the boundary when
     stopped, later when taken — the loop is one step, as Earley reads it."""
     assert _ranked(_boundary(decide=decide), [10, 7], [10, 7]) == verdict
+
+
+@pytest.mark.parametrize("decide", [LEFTMOST_LONGEST, Shortest(frozenset())])
+def test_frames_drained_apart_are_ranked_by_the_forks_own_step(
+    decide: Decider,
+) -> None:
+    """The sides completed through different frames last — a resumed stop's
+    and the take's — so the boundary frame's ends are not one vector: the
+    loop ends that ranked one frame alike are not read, and with no step of
+    the fork's own recorded the verdict forks."""
+    kern = _boundary(decide=decide)
+    drained = (flat_arm(1), flat_arm(1))
+    stop, take = _sides(kern, [10, 7], [10, 7], drained=drained)
+    assert vars(Verdicts)["_rank"](kern, stop, take) == FORKED
+
+
+@pytest.mark.parametrize(
+    ("decide", "verdict"),
+    [(LEFTMOST_LONGEST, STOP_FORCED), (Shortest(frozenset()), TAKE)],
+    ids=["leftmost-longest", "shortest"],
+)
+def test_frames_drained_apart_rank_by_the_forks_step_where_one_is_recorded(
+    decide: Decider, verdict: int
+) -> None:
+    """Drained apart, with the fork's own step recorded on both sides — an
+    exactly-once item ending at 6 when stopped and at 3 when taken — the rank
+    is that step's, though the boundary loop's ends (2 against 5) would rank
+    the other way."""
+    kern = _boundary(decide=decide)
+    kern.stack[-1].arm = flat_arm(1, kinds=(OP_REF1,), his=(1,))
+    stop, take = _sides(kern, [10, 7], [10, 7], drained=(flat_arm(1), flat_arm(1)))
+    stop, take = stop[:7] + ((0, 6),), take[:7] + ((0, 3),)
+    assert vars(Verdicts)["_rank"](kern, stop, take) == verdict
 
 
 def _in_a_loop() -> Frame:
@@ -535,3 +587,107 @@ def test_leftmost_longests_one_rank_answers_as_every_end_would(
     one, asked = _open_rank(monkeypatch, LEFTMOST_LONGEST, length, ends, at)
     assert asked == [at]
     assert every == {one}
+
+
+# ── a both-viable terminal boundary ────────────────────────────────────
+
+
+def test_a_terminal_boundary_outside_a_reading_still_raises() -> None:
+    """With no reading and no span check to split, the boundary is the
+    gated engine's question: the very boundary found is raised."""
+    kern = live_kernel()
+    both = AttemptBoundary("both viable", 3)
+    with pytest.raises(AttemptBoundary) as raised:
+        vars(Verdicts)["_span_both"](kern, flat_arm(1), 0, 0, both)
+    assert raised.value is both
+
+
+@pytest.mark.parametrize("text", ["aa", "aba", "abb"])
+def test_a_terminal_boundary_in_a_reading_splits_on_the_plain_kernel(
+    text: str, monkeypatch
+) -> None:
+    """B-0-59 defers nothing: the plain kernel splits the reading at the
+    boundary, one side per live end, and the relation is Earley's refusal
+    beside the predictive decline — no model either engine would not build."""
+    compiled, product = parity_helpers.built(SPLIT_IN_A_READING, "split-reading")
+    assert product.pda.program.deferral is None
+    assert kernel_for(product.pda, text, KERNELS) is PdaKernel
+    tally, answer = span_tally(
+        PdaKernel, product.pda, compiled.product.executor, text, monkeypatch
+    )
+    assert tally["split", False]
+    assert isinstance(answer, PdaFail)
+    assert classify(compiled, product, text).kind == "DECLINED_REFUSED"
+
+
+@pytest.mark.parametrize("text", [";ab", ";aba", ";ab;", ";abaa"])
+def test_a_terminal_boundary_splits_in_a_reading_and_in_a_span_check(
+    text: str, monkeypatch
+) -> None:
+    """B-2-66 on the kernel its texts pick: the boundary splits inside a
+    reading and inside a span check, and the model is Earley's."""
+    compiled, product = parity_helpers.built(SPLIT_IN_A_CHECK, "split-check")
+    kernel = kernel_for(product.pda, text, KERNELS)
+    tally, answer = span_tally(
+        kernel, product.pda, compiled.product.executor, text, monkeypatch
+    )
+    assert tally["split", False] and tally["split", True]
+    assert answer == earley_model(
+        product.instance_grammar, text, compiled.product, product.tables
+    )
+    assert classify(compiled, product, text).kind == "EQUAL"
+
+
+class _Splitting(PdaKernel):
+    """A kernel driving a reading that keeps a ledger or not, inside a span
+    check or not, whose sides are noted rather than built."""
+
+    __slots__ = ("records",)
+
+    def __init__(self, recording: bool, checking: bool) -> None:
+        """A kernel over json.gbnf on ``abbab;``, standing in one reading."""
+        compiled, pda = compiled_and_pda(GROUND_TRUTH / "json.gbnf")
+        super().__init__(pda, "abbab;", compiled.executor)
+        ledger = [PENDING] if recording else None
+        self._caches.side = ([], 0, None, [], [], ledger, [], ())
+        self._caches.probing = 1
+        self._caches.scope.cut = checking
+        self.records: list[bool] = []
+
+    def split_at(self, arm: FlatArm, both: AttemptBoundary) -> int:
+        """The boundary ``both`` of item 0 begun at 0."""
+        return self._span_both(arm, 0, 0, both)
+
+    def _stop_dead(self, arm: FlatArm, i: int, pos: int) -> bool:
+        """Every stop lives."""
+        del arm, i, pos
+        return False
+
+    def _side(self, arm, i, pos, taken, record=False):
+        """Note whether the side would keep a ledger."""
+        del arm, i, taken
+        self.records.append(record)
+        return ([], pos, None, [], [], [] if record else None, [], ())
+
+
+@pytest.mark.parametrize("checking", [False, True], ids=["reading", "span-check"])
+@pytest.mark.parametrize("recording", [False, True], ids=["unrecorded", "recorded"])
+def test_a_split_terminal_boundarys_sides_record_as_their_reading_does(
+    recording: bool, checking: bool
+) -> None:
+    """``[ab]*`` from 0 over ``abbab;`` splits at 1 into four sides. They keep
+    a ledger exactly when the reading does — inside a span check too, where a
+    ledger-less side in a recording set would leave a meeting unrankable."""
+    arm = flat_arm(
+        1,
+        kinds=(OP_CC,),
+        payloads=("ab",),
+        los=(0,),
+        his=(-1,),
+        gate_kinds=(GATE_ATTEMPT,),
+        gate_data=(((frozenset("ab"), False), (frozenset("b"), False)),),
+    )
+    kern = _Splitting(recording, checking)
+    with pytest.raises(Split):
+        kern.split_at(arm, AttemptBoundary("both viable", 1))
+    assert kern.records == [recording] * 4

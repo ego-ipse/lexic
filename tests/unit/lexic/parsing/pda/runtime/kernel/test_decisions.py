@@ -25,10 +25,15 @@ from lexic.parsing.pda.core.errors import IslandRefusal, PdaFail, ProbeFork
 from lexic.parsing.pda.runtime.admission import KernelCaches
 from lexic.parsing.pda.runtime.build import Frame
 from lexic.parsing.pda.runtime.kernel.decisions import Attempting
-from lexic.parsing.pda.runtime.kernel.kernel import PdaKernel
+from lexic.parsing.pda.runtime.kernel.kernel import KERNELS, PdaKernel, kernel_for
+from lexic.parsing.products import earley_model
+from tests import parity_helpers
 from tests.unit.lexic.parsing.pda.runtime.flat_support import flat_arm, flat_clone
 from tests.unit.lexic.parsing.pda.runtime.kernel.verdicts.side_support import (
+    SPLIT_IN_A_CHECK,
+    SPLIT_IN_A_READING,
     live_kernel,
+    span_tally,
 )
 from tools.benchmark.cases.grammars import BENCHES
 
@@ -181,3 +186,74 @@ def test_an_island_refusing_inside_an_arm_forks(monkeypatch) -> None:
     assert fork.value.__cause__ is refused
     assert not asked
     assert kern.pos == 0
+
+
+# ── an audit's span check is a set question ────────────────────────────
+
+
+@pytest.mark.parametrize("text", ["abb", "abba", "abbb"])
+def test_a_span_check_answers_with_every_carving_that_reaches_its_end(
+    text: str, monkeypatch
+) -> None:
+    """B-0-59: a span check whose run splits drives every carving to the cut
+    text's end and answers with each that completes there — here one — on
+    the plain kernel."""
+    compiled, product = parity_helpers.built(SPLIT_IN_A_READING, "spanned-set")
+    tally, _answer = span_tally(
+        PdaKernel, product.pda, compiled.product.executor, text, monkeypatch
+    )
+    assert tally["spanned", 1]
+
+
+@pytest.mark.parametrize("text", [";ab", ";ab;"])
+def test_a_side_forked_in_a_span_check_settles_the_checks_floor(
+    text: str, monkeypatch
+) -> None:
+    """B-2-66: a side forked inside a span check settles the check's root at
+    its own floor instead of refusing the sub-run it cannot name; the check
+    finds no carving there, and the parse is Earley's."""
+    compiled, product = parity_helpers.built(SPLIT_IN_A_CHECK, "spanned-floor")
+    kernel = kernel_for(product.pda, text, KERNELS)
+    tally, answer = span_tally(
+        kernel, product.pda, compiled.product.executor, text, monkeypatch
+    )
+    assert tally["floor", False]
+    assert tally["spanned", 0]
+    assert answer == earley_model(
+        product.instance_grammar, text, compiled.product, product.tables
+    )
+
+
+def test_the_plain_kernel_has_no_other_end_for_an_entry() -> None:
+    """An entry whose success does not compose is dropped: the plain kernel
+    holds no other outcome of its run to answer with."""
+    kern = live_kernel()
+    assert vars(Attempting)["_other_ends"](kern, (1, ["v"]), None) == ()
+    assert "_other_ends" not in vars(PdaKernel)
+
+
+def _enter_pushing(kern: PdaKernel, sub: FlatClone[str], holder: list[str]) -> bool:
+    """Enter ``sub`` as a sub-run's root: one frame pushed, reporting into
+    ``holder``."""
+    kern.stack.append(Frame(flat_arm(1), holder, sub, 0))
+    return True
+
+
+@pytest.mark.parametrize("marks", [True, False], ids=["marks", "flag-only"])
+def test_a_sub_run_marks_its_root_by_the_fold_not_by_the_flag(
+    marks: bool, monkeypatch
+) -> None:
+    """The entry reads ``marks_start`` alone: a ``sub_root`` clone whose fold
+    says no is entered with no start written on its root frame."""
+    kern = live_kernel()
+    started: list[int | None] = []
+
+    def drive(self: PdaKernel, floor: int = 0, _limit: int = -1) -> None:
+        started.append(getattr(self.stack[floor], "start", None))
+        self.pos = 1
+
+    monkeypatch.setattr(PdaKernel, "_enter", _enter_pushing)
+    monkeypatch.setattr(PdaKernel, "_sub_drive", drive)
+    sub: FlatClone[str] = flat_clone(sub_root=True, marks_start=marks)
+    assert ATTEMPT_RUN(kern, sub, 0, 0) == (1, [])
+    assert started == ([0] if marks else [None])

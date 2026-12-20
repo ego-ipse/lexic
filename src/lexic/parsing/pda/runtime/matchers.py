@@ -38,7 +38,7 @@ from lexic.parsing.pda.compiler.program.opcodes import (
     OP_RUNPAT,
 )
 from lexic.parsing.pda.compiler.specs import LongestTake
-from lexic.parsing.pda.core.errors import IslandEscape, PdaFail
+from lexic.parsing.pda.core.errors import AttemptBoundary, IslandEscape, PdaFail
 from lexic.parsing.pda.runtime.admission import admits
 from lexic.parsing.pda.runtime.build import Frame, InternMemo, build_vstr
 
@@ -176,6 +176,33 @@ def match_cc(text: str, arm: FlatArm, i: int, pos: int) -> int:
         pos += 1
         count += 1
     return pos
+
+
+def span_ends(text: str, arm: FlatArm, i: int, pos: int, first: int) -> list[int]:
+    """Every end a quantified literal or class item begun at ``pos`` can take
+    from ``first`` on — the boundary its gate found taking and stopping both
+    viable at — ascending: that boundary, every later one, and the loop's own
+    end last, where the gate stops it, its maximum is reached, or a literal
+    fails to repeat (that take dies with it, so the end before it is the last).
+    """
+    unit = len(arm.payloads[i]) if arm.kinds[i] == OP_LIT else 1
+    hi, gk, gate = arm.his[i], arm.gate_kinds[i], arm.gate_data[i]
+    count = (first - pos) // unit
+    ends, at = [first], first
+    while True:
+        if unit > 1 and not text.startswith(arm.payloads[i], at):
+            return ends
+        at += unit
+        count += 1
+        if 0 <= hi <= count:
+            ends.append(at)
+            return ends
+        try:
+            if not gate_take(text, at, gk, gate):
+                ends.append(at)
+                return ends
+        except AttemptBoundary:
+            ends.append(at)
 
 
 def match_arm(text: str, arm: FlatArm, pos: int) -> int:
