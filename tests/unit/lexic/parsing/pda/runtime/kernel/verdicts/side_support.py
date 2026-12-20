@@ -1,14 +1,17 @@
 """Shared fixtures for the boundary-verdict, boundary-side and live-set tests:
-a live kernel, a hand-built completed side, and the tally of a parse's
-meetings."""
+a live kernel, a hand-built completed side, and the tallies of a parse's
+meetings and span paths."""
 
 from __future__ import annotations
 
-from lexic.parsing.pda.core.errors import ProbeFork
+from collections import Counter
+
+from lexic.parsing.pda.core.errors import PdaFail, ProbeFork
 from lexic.parsing.pda.runtime.admission import Side
 from lexic.parsing.pda.runtime.build import Frame
+from lexic.parsing.pda.runtime.kernel import decisions
 from lexic.parsing.pda.runtime.kernel.kernel import PdaKernel
-from lexic.parsing.pda.runtime.kernel.verdicts import liveset, sides, verdicts
+from lexic.parsing.pda.runtime.kernel.verdicts import floors, liveset, sides, verdicts
 from tests.paths import GROUND_TRUTH
 from tests.unit.lexic.parsing.pda.runtime.flat_support import flat_arm, flat_clone
 from tests.unit.lexic.parsing.pda.runtime.pda_runtime_helpers import compiled_and_pda
@@ -98,6 +101,58 @@ def meeting_tally(compiled, text: str, monkeypatch) -> dict[str, int]:
     return tally
 
 
+def span_tally(kernel: type[PdaKernel], tables, executor, text: str, monkeypatch):
+    """Parse ``text`` on ``kernel`` and tally the span paths it took, with
+    what the parse answered (the model, or the failure it raised).
+
+    ``split`` counts a both-viable terminal boundary that split, keyed by
+    whether it stood inside a span check; ``spanned`` the carvings each span
+    check found; ``floor`` each span check's floor a side settled, keyed by
+    whether a carving reached it. Read off the methods each class DEFINES.
+    """
+    span_both = vars(verdicts.Verdicts)["_span_both"]
+    spanned = vars(decisions.Attempting)["_spanned"]
+    settle = vars(floors.Floors)["_settle_floor"]
+    tally: Counter[tuple[str, object]] = Counter()
+    checking = [0]
+
+    def counting_span_both(self, arm, i, pos, both):
+        """`_span_both`, noting a split and whether a span check stood around it."""
+        try:
+            return span_both(self, arm, i, pos, both)
+        except liveset.Split:
+            tally["split", bool(checking[0])] += 1
+            raise
+
+    def counting_spanned(self, sub, pos, end, clone):
+        """`_spanned`, noting how many carvings reached the end."""
+        checking[0] += 1
+        try:
+            found = spanned(self, sub, pos, end, clone)
+        finally:
+            checking[0] -= 1
+        tally["spanned", len(found)] += 1
+        return found
+
+    def counting_settle(self, floor, got):
+        """`_settle_floor`, noting a span check's floor."""
+        entry = floor[5]
+        if entry is not None and entry[4] is floors.SPANNED:
+            tally["floor", got is not None] += 1
+        return settle(self, floor, got)
+
+    monkeypatch.setattr(verdicts.Verdicts, "_span_both", counting_span_both)
+    monkeypatch.setattr(decisions.Attempting, "_spanned", counting_spanned)
+    monkeypatch.setattr(floors.Floors, "_settle_floor", counting_settle)
+    try:
+        answer = kernel(tables, text, executor).run()
+    except PdaFail as failure:
+        answer = failure
+    finally:
+        monkeypatch.undo()
+    return tally, answer
+
+
 NOISE_RUNS = (
     "n ::= nunit+\n"
     "m ::= nunit+\n"
@@ -122,3 +177,20 @@ SECTIONS = (
     'end ::= [a;] | [a]* "a"\n'
 )
 """Every section closes with ``end``, and ``!`` is only ever a statement."""
+
+
+SPLIT_IN_A_READING = (
+    'root ::= z y+ [ab]* | y*\nx ::= "b" "a" ";" | y+ "a"* | ";" y? "a"?\n'
+    'y ::= "a"+ | [ab]+\nz ::= "a"+ [ab]? [ab]? | "b"? "a"+ ";"*\n'
+)
+"""Fuzz grammar B-0-59: a program that neither nests nor defers, whose
+``[ab]+`` meets a both-viable boundary inside a live-set reading — on the
+plain kernel."""
+
+SPLIT_IN_A_CHECK = (
+    'root ::= ";" | y* | x+\nx ::= [a;]? [a;]+ | z* [a;]? z+\ny ::= z*\n'
+    'z ::= "ab" | [ab] "a"* ";"+\n'
+)
+"""Fuzz grammar B-2-66: its ``"a"*`` meets a both-viable boundary inside a
+reading and inside an audit's span check, and a side forked in the check
+settles the check's own floor."""

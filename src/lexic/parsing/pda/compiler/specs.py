@@ -29,6 +29,7 @@ from lexic.exceptions import UnsupportedConstructError
 from lexic.parsing.pda.analysis.gates.ends.leads import RunContext
 from lexic.parsing.pda.analysis.gates.windows import Pref
 from lexic.parsing.pda.core.charsets import CharSet
+from lexic.parsing.pda.core.loopback import Loopback
 from lexic.parsing.pda.core.scanner import ArmGate, Pattern, ScanGate
 from lexic.parsing.product import RegularProof, RuleRoutine
 
@@ -162,9 +163,14 @@ class StopGate(NamedTuple):
     char is in ``charset`` (``FIRST(atom) − hard-continuation``).
 
     :ivar charset: The chars that keep the loop going.
+    :ivar deferred: The :class:`~lexic.parsing.pda.core.loopback.Loopback` an
+        unexited loop's stops are deferred to
+        (:attr:`~lexic.parsing.pda.analysis.taxonomy.LoopMarks.deferred`), or
+        ``None`` for a loop its stop-set cuts where it is matched.
     """
 
     charset: CharSet
+    deferred: Loopback | None = None
 
 
 class AttemptGate(NamedTuple):

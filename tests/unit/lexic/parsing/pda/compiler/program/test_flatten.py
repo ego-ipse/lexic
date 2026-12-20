@@ -35,6 +35,7 @@ from lexic.parsing.pda.compiler.program.flatten import (
     check_entry_shape,
     lands_on,
     mark_sub_roots,
+    sub_run_roots,
 )
 from lexic.parsing.pda.compiler.program.opcodes import (
     BUILD_ALT,
@@ -132,8 +133,11 @@ def test_dispatch_empty_sentinel_is_distinguishable_from_none():
 
 
 def test_flatarm_declares_exactly_the_parallel_per_item_arrays():
-    """FlatArm carries exactly the seven parallel per-item arrays, no extras."""
+    """FlatArm carries exactly the seven parallel per-item arrays and the
+    owner marks of a deferred span, no extras: ``deferred`` is ``None`` on
+    every arm that commits no deferred span, one slot the kernel reads per span."""
     expected = {"n", "kinds", "payloads", "los", "his", "gate_kinds", "gate_data"}
+    expected |= {"deferred"}
     assert set(FlatArm.__slots__) == expected
 
 
@@ -154,12 +158,17 @@ def test_flatclone_declares_exactly_the_selector_and_build_fields():
     inside without asking each frame for a start it mostly never had.
     ``entry`` is the third: every entry that would walk its selectors reads it
     first, and the arm it names is the clone's own, which no build field holds.
+    ``park_root`` is the fourth: the deferring kernel reads it beside
+    ``sub_root`` at every sub-run root it marks, in a program that defers.
+    ``marks_start`` is the fifth: their fold, so a sub-run's entry reads one
+    attribute to decide whether it marks its root, and pays no ``or``.
     """
     expected = {"name", "selectors", "wide_selectors", "default"}
     expected |= {"struct_arm", "attempt"}
     expected |= {"mode", "ctor", "matched", "n_items", "fields", "plan"}
     expected |= {"fast", "build", "defaults", "leaf", "chartable", "chartotal"}
-    expected |= {"runarm", "needs_ends", "longest", "sub_root", "entry"}
+    expected |= {"runarm", "needs_ends", "longest", "sub_root", "entry", "park_root"}
+    expected |= {"marks_start"}
     assert set(FlatClone.__slots__) == expected
 
 
@@ -179,10 +188,17 @@ def test_an_inline_group_clone_has_an_empty_name():
     assert group.name == ""
 
 
-def test_pdaprogram_declares_start_delegates_grants_and_nests_slots():
+def test_pdaprogram_declares_start_delegates_grants_nests_and_deferral_slots():
     """PdaProgram carries the entry clone (or island opt-out), the delegate
-    source, the licences it was compiled under, and whether its sub-runs nest."""
-    assert PdaProgram.__slots__ == ("start", "delegates", "grants", "nests")
+    source, the licences it was compiled under, whether its sub-runs nest,
+    and what it defers."""
+    assert PdaProgram.__slots__ == (
+        "start",
+        "delegates",
+        "grants",
+        "nests",
+        "deferral",
+    )
 
 
 def test_pdaprogram_init_binds_start_verbatim():
@@ -192,6 +208,8 @@ def test_pdaprogram_init_binds_start_verbatim():
     assert program.start is sentinel
     assert program.delegates is None  # default; the artifact attaches the source
     assert program.grants is LEFTMOST_LONGEST.grants  # the default decider's
+    assert program.nests is False
+    assert program.deferral is None  # a program defers nothing unless marked
 
 
 def _plain() -> FlatClone:
@@ -375,3 +393,25 @@ def test_no_bench_program_counts_its_sub_runs(bench) -> None:
     """No bench row's program can nest its sub-runs past the default depth, so
     none pays for the count: the cost premise of gating it."""
     assert not bench.compiled.pda_tables().program.nests
+
+
+def test_the_sub_run_roots_are_the_attempt_entries_closed_under_landing() -> None:
+    """Every clone an attempt sub-run can push as its root — an entry's
+    sub-clone, and whatever a dispatch entry lands on — each once, whether or
+    not anything forks; a clone no attempt enters is none."""
+    landed, plain, unrelated = _rule("l"), _rule("p"), _rule("u")
+    via = _dispatch(landed)
+    holder = _rule(
+        "",
+        (OP_REF, GATE_STOP, unrelated),
+        attempt=(
+            None,
+            ((None, False, None, None, via), (None, False, None, None, plain)),
+        ),
+    )
+    twice = _rule("", attempt=(None, ((None, False, None, None, plain),)))
+    roots = sub_run_roots([holder, twice])
+    assert {id(c) for c in roots} == {id(via), id(landed), id(plain)}
+    assert len(roots) == 3
+    mark_sub_roots([holder, twice])
+    assert not any(c.sub_root for c in roots)  # nothing forks: none is marked

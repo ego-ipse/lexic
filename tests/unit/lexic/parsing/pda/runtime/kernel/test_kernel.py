@@ -27,6 +27,7 @@ input shape the PDA's stop-gate still refuses rather than risk a wrong model —
 from __future__ import annotations
 
 import random
+from collections.abc import Callable
 from typing import cast
 
 import pytest
@@ -37,18 +38,34 @@ from lexic.exceptions import UnsupportedConstructError
 from lexic.generate import generate
 from lexic.grammars import GBNF_FLAVOUR
 from lexic.model import GrammarModel
-from lexic.parsing import ParseConfig
 from lexic.parsing.earley.normalize import normalize
 from lexic.parsing.lift import lift_optional_nullables
 from lexic.parsing.pda.compiler.clones import compile_pda
 from lexic.parsing.pda.compiler.program.flatten import FlatClone, all_clones, clone_arms
 from lexic.parsing.pda.compiler.program.opcodes import OP_LIT1, OP_V1, OP_VDISP, OP_VRUN
+from lexic.parsing.pda.compiler.tables import PdaTables
 from lexic.parsing.pda.runtime import matchers as matchers_module
-from lexic.parsing.pda.runtime.islands import IslandPolicy
+from lexic.parsing.pda.runtime.kernel import driver as driver_module
 from lexic.parsing.pda.runtime.kernel import execution as execution_module
 from lexic.parsing.pda.runtime.kernel import kernel as kernel_module
-from lexic.parsing.pda.runtime.kernel.kernel import PdaFail, PdaKernel, pda_model
+from lexic.parsing.pda.runtime.kernel.deferral.deferring import Deferring
+from lexic.parsing.pda.runtime.kernel.kernel import (
+    KERNELS,
+    DeferringKernel,
+    DeferringNestingKernel,
+    KernelFamily,
+    NestingKernel,
+    PdaFail,
+    PdaKernel,
+    kernel_for,
+    pda_model,
+)
 from lexic.parsing.products import earley_model, model_product
+from lexic.parsing.trace import (
+    WATCHED,
+    WatchedDeferringKernel,
+    WatchedDeferringNestingKernel,
+)
 from tests.integration.lexic.parity.pda_parity_helpers import (
     arithmetic_bench_corpus,
     deep_semantic,
@@ -232,30 +249,6 @@ def test_fail_island_raises_pdafail_regardless_of_fold():
     for inp in ("ab", "cab"):
         with pytest.raises(PdaFail):
             pda_model(pda, inp, compiled.executor)
-
-
-# ── one vocabulary for one concern ─────────────────────────────────────
-
-
-def test_kernel_and_islands_share_one_policy_record():
-    """The kernel holds the SAME record it hands an island, not a twin of it.
-
-    `fold` and the resolver were carried by two records that ordered their
-    fields differently — the kernel's and the island's — and the only thing
-    keeping the hand-off correct was that one call site spelled the swap
-    right. One record cannot be handed over wrong.
-    """
-    compiled, pda = compiled_and_pda(GROUND_TRUTH / "json.gbnf")
-
-    def take_first(first, _other):
-        return first
-
-    config = ParseConfig(resolve=take_first)
-    kern = PdaKernel(pda, "{}", compiled.executor, config=config)
-    assert isinstance(kern.policy, IslandPolicy)
-    assert kern.policy.executor is compiled.executor
-    assert kern.policy.config is config
-    assert kern.policy.delegates is None  # filled per island, at the reference
 
 
 # ── an exactly-once tabled reference inside a frame ────────────────────
@@ -488,29 +481,145 @@ def test_a_leaf_with_one_self_refusing_arm_runs_it_without_the_walk() -> None:
         pda_model(product.pda, "<abc;b;>", compiled.executor)
 
 
-# ── a descent loop asks its wide gate straight ─────────────────────────
+# ── the kernel a parse runs ────────────────────────────────────────────
+
+_LINE = "line ::= [a-z\\\\]+\nnum ::= [0-9]+\n"
+SEPARATED = 'root ::= "<" line ("\\\\" "n" (line | num))* ">"\n' + _LINE
+"""``line``'s run takes the backslash a separator starts with: an unexited
+stop-set whose stops are deferred to every ``\\n``."""
+
+NESTED = 'root ::= x | x root\nx ::= "<" line ("\\\\" "n" (line | num))* ">"\n' + _LINE
+""":data:`SEPARATED`'s units under a right recursion through an attempt: a
+program that both nests and defers."""
+
+UNDEFERRED = 'root ::= x | x root\nx ::= "a" [b-z]+ ";"\n'
+"""A program that nests and defers nothing."""
 
 
-def test_a_descent_loop_asks_its_wide_gate_without_the_dispatching_call(
-    monkeypatch: pytest.MonkeyPatch,
+def _tables(source: str) -> PdaTables:
+    """``source``'s predictive tables."""
+    compiled = compile_text(source, cache_key=f"kernel-for-{hash(source)}")
+    return model_product(compiled.codegen_grammar, compiled.product).pda
+
+
+@pytest.mark.parametrize(
+    ("source", "text", "picked"),
+    [
+        ('root ::= "<" [a-z]+ ">"\n', "<ab>", PdaKernel),
+        (UNDEFERRED, "abc;", NestingKernel),
+        (SEPARATED, "<a\\n1>", DeferringKernel),
+        (SEPARATED, "<a\\b>", PdaKernel),
+        (SEPARATED, "<ab>", PdaKernel),
+        (NESTED, "<a\\n1><b>", DeferringNestingKernel),
+        (NESTED, "<a\\b><b>", NestingKernel),
+    ],
+    ids=[
+        "plain",
+        "nesting",
+        "deferring",
+        "deferring-backslash-no-window",
+        "deferring-no-backslash",
+        "nesting-deferring",
+        "nesting-deferring-no-window",
+    ],
+)
+def test_the_kernel_is_picked_by_program_and_text(
+    source: str, text: str, picked: type
 ) -> None:
-    """``_quant_step`` settles the stop and attempt kinds itself, so a wide
-    gate (json.gbnf's post-noise peeks) is asked through ``wide_gate_take``
-    straight, never through ``gate_take``'s kind dispatch; the model is still
-    the Earley engine's."""
-    compiled, _pda = compiled_and_pda(GROUND_TRUTH / "json.gbnf")
+    """A deferring program runs a deferring kernel only on a text holding a
+    candidate stop — a backslash no window admits is none — counted where the
+    program nests; otherwise the kernel its nesting picks."""
+    tables = _tables(source)
+    assert (tables.program.deferral is not None) is (source in (SEPARATED, NESTED))
+    assert tables.program.nests is (source in (UNDEFERRED, NESTED))
+    assert kernel_for(tables, text, KERNELS) is picked
+
+
+def test_the_parse_runs_the_kernel_it_picks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``pda_model`` asks with the unwatched family and parses on the class
+    answered: the deferring one completes a take that dies at ``1``."""
+    asked: list[tuple[str, type]] = []
+    real = kernel_module.kernel_for
+
+    def recorded(tables: PdaTables, text: str, family: KernelFamily) -> type:
+        assert family is KERNELS
+        asked.append((text, real(tables, text, family)))
+        return asked[-1][1]
+
+    compiled = compile_text(SEPARATED, cache_key="kernel-for-runs")
     product = model_product(compiled.codegen_grammar, compiled.product)
-    text = '{"a": [1, 2, {"b": "c"}], "d": {}}'
-    expected = earley_model(
+    monkeypatch.setattr(kernel_module, "kernel_for", recorded)
+    text = "<ab\\n1>"
+    model = pda_model(product.pda, text, compiled.executor)
+    assert asked == [(text, DeferringKernel)]
+    assert model == earley_model(
         product.instance_grammar, text, compiled.product, product.tables
     )
-    asked: list[int] = []
-    real_wide = kernel_module.wide_gate_take
 
-    def counted_wide(text: str, pos: int, gk: int, gate: object) -> bool:
-        asked.append(gk)
-        return real_wide(text, pos, gk, gate)
 
-    monkeypatch.setattr(kernel_module, "wide_gate_take", counted_wide)
-    assert pda_model(product.pda, text, compiled.executor) == expected
-    assert asked, "no wide gate was asked: the pin would pass vacuously"
+def test_the_unwatched_and_watched_families_name_the_same_four() -> None:
+    """One family shape for both, so ``kernel_for`` picks alike for each."""
+    assert KernelFamily._fields == (
+        "plain",
+        "nesting",
+        "deferring",
+        "deferring_nesting",
+    )
+    assert KERNELS._fields == WATCHED._fields == KernelFamily._fields
+    assert tuple(KERNELS) == (
+        PdaKernel,
+        NestingKernel,
+        DeferringKernel,
+        DeferringNestingKernel,
+    )
+
+
+def test_each_watched_kernel_is_its_unwatched_twins_kind() -> None:
+    """The watched plain and nesting kernels subclass their twins; the watched
+    deferring ones subclass the deferring kernel's base, as their twins do."""
+    assert issubclass(WATCHED.plain, KERNELS.plain)
+    assert issubclass(WATCHED.nesting, KERNELS.nesting)
+    for unwatched, watched in (
+        (KERNELS.deferring, WATCHED.deferring),
+        (KERNELS.deferring_nesting, WATCHED.deferring_nesting),
+    ):
+        assert issubclass(unwatched, Deferring) and issubclass(watched, Deferring)
+    assert WATCHED.deferring is WatchedDeferringKernel
+    assert WATCHED.deferring_nesting is WatchedDeferringNestingKernel
+
+
+def _sub_drive(kernel: type) -> Callable[..., None]:
+    """The ``_sub_drive`` ``kernel`` resolves, read off its MRO as each class
+    defines it."""
+    return next(
+        vars(base)["_sub_drive"]
+        for base in kernel.__mro__
+        if "_sub_drive" in vars(base)
+    )
+
+
+def test_every_kernel_of_a_nesting_program_drives_its_sub_runs_counted() -> None:
+    """The nesting kernels, deferring or not and watched or not, alias the
+    driver's counted drive; the others keep the plain drive's alias."""
+    counted = vars(PdaKernel)["counted_drive"]
+    plain = vars(PdaKernel)["_sub_drive"]
+    for family in (KERNELS, WATCHED):
+        assert _sub_drive(family.nesting) is counted
+        assert _sub_drive(family.deferring_nesting) is counted
+        assert _sub_drive(family.plain) is plain
+        assert _sub_drive(family.deferring) is plain
+
+
+def test_the_entry_module_reexports_the_drivers_kernels() -> None:
+    """The entry is the import surface: the driver's classes are re-exported,
+    not redefined; it exports the family's four kernels, the family type and
+    its unwatched member, the failure, the pick and the parse, each under its
+    own name — and nothing else."""
+    assert kernel_module.PdaKernel is driver_module.PdaKernel
+    assert kernel_module.NestingKernel is driver_module.NestingKernel
+    exported = [getattr(kernel_module, name) for name in kernel_module.__all__]
+    surface = [*KERNELS, KERNELS, KernelFamily, PdaFail, kernel_for, pda_model]
+    assert len({id(obj) for obj in exported}) == len(exported)
+    assert {id(obj) for obj in exported} == {id(obj) for obj in surface}
+    named = zip(kernel_module.__all__, exported, strict=True)
+    assert all(getattr(obj, "__name__", name) == name for name, obj in named)

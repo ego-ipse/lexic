@@ -45,6 +45,7 @@ from lexic.parsing.pda.analysis.predicates import (
 )
 from lexic.parsing.pda.analysis.taxonomy import AttemptSpec
 from lexic.parsing.pda.core.charsets import CharSet
+from lexic.parsing.pda.core.loopback import Loopback
 
 
 def file_attempt_loop(
@@ -81,29 +82,55 @@ def defer_stop_set(
     """File the stop-set of item ``k`` (``at`` is ``(items, k)``) that neither
     two characters nor its run's end decide.
 
-    With no exit in reach it runs longest. Otherwise it is deferred to the
-    rule's longest take (``GrammarAnalysis._settle``), unless the loop meets a
-    loopback: a character in its FIRST that only a repetition's next
-    iteration takes after it (its soft continuation, less its structural one).
-    A take that runs on through that character is not the rule's answer
-    there, since the stop at it may be the carving that completes, and the
-    longest take's span check cannot see past the rule. Such a stop-set reaches
-    FOLLOW, and the rule islands.
+    With no exit in reach it runs longest — where it meets a loopback, a
+    character in its FIRST that only a repetition's next iteration takes after
+    it (its soft continuation, less its structural one), DEFERRED to the stops
+    at that loopback: the take is committed by the frame-level owner of its
+    span, which parks the stops inside it and resumes them where the take dies
+    (:attr:`~lexic.parsing.pda.analysis.taxonomy.LoopMarks.deferred`).
+    Otherwise it is deferred to the rule's longest take
+    (``GrammarAnalysis._settle``), unless the loop meets a loopback: a take
+    that runs on through that character is not the rule's answer there, since
+    the stop at it may be the carving that completes, and the longest take's
+    span check cannot see past the rule. Such a stop-set reaches FOLLOW, and
+    the rule islands.
     """
     items, k = at
     note = f"{scope.rule}[{k}]: loop stop-set applied"
-    if unexited:
-        notes.picks_extent(f"{note} (runs longest)", STOP_SET)
-        return
     first = analysis.atom_first(items[k].atom)
     soft = analysis.cont_at(items, k, scope.tail)
     loopback = soft.subtract(
         analysis.structural_cont_at(items, k, scope.structural_tail)
     )
+    if unexited:
+        if first.overlaps(loopback):
+            heads = first.subtract(first.subtract(loopback))
+            analysis.taxonomy.loops.deferred[id(items[k])] = deferred_loopback(
+                analysis, scope.rule, heads
+            )
+            notes.picks_extent(f"{note} (runs longest, deferred)", STOP_SET)
+            return
+        notes.picks_extent(f"{note} (runs longest)", STOP_SET)
+        return
     if first.overlaps(loopback) and _swallows_a_site(analysis, scope.rule, first):
         notes.hard.append(f"{scope.rule}[{k}]: loop stop-set meets a loopback")
         return
     notes.stop_sets.append(note)
+
+
+def deferred_loopback(analysis: Any, name: str, heads: CharSet) -> Loopback:
+    """The loopback a deferred loop of rule ``name`` stops at: ``heads``, read
+    through the rule's FOLLOW windows that start with one of them. A poisoned or
+    empty window admits every position a head character stands at."""
+    windows = analysis.follows.windows(FOLLOW_LOOP_K).follow.get(name, ())
+    kept = [
+        (cells, state)
+        for cells, state in windows
+        if state == UNK or not cells or cells[0].overlaps(heads)
+    ]
+    if any(state == UNK or not cells for cells, state in kept):
+        return Loopback(heads, ())
+    return Loopback(heads, tuple((cells, state == END) for cells, state in kept))
 
 
 def _swallows_a_site(analysis: Any, name: str, first: CharSet) -> bool:

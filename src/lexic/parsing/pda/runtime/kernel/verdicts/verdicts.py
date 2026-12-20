@@ -27,7 +27,7 @@ from lexic.parsing.pda.compiler.program.opcodes import (
     BUILD_TRANSPARENT,
     TERMINAL_OPS,
 )
-from lexic.parsing.pda.core.errors import ProbeFork
+from lexic.parsing.pda.core.errors import AttemptBoundary, ProbeFork
 from lexic.parsing.pda.runtime.admission import (
     Side,
 )
@@ -53,6 +53,7 @@ from lexic.parsing.pda.runtime.matchers import (
     REST_DEAD,
     arm_rest_scan,
     item_admits,
+    span_ends,
     stop_side_dead,
 )
 from lexic.parsing.product import Completed
@@ -116,6 +117,31 @@ class Verdicts[Carry](LiveSet[Carry]):
         if cls in (REST_ADMITS, REST_ADMITS_HARD):
             return self._fork_verdict(arm, i, pos, got) == TAKE
         return True
+
+    def _span_both(self, arm: FlatArm, i: int, pos: int, both: AttemptBoundary) -> int:
+        """A quantified literal or class whose attempt gate found taking and
+        stopping both viable at ``both.pos``. Inside a reading, or a span
+        check (``Attempting._spanned``), the run splits as an attempted
+        iteration's boundary splits a reading (:meth:`_attempt_choice`): one
+        side per end the item can take from there
+        (:func:`~...matchers.span_ends`), the ends where stopping is dead left
+        out — and where every stop is, the greedy end is forced. Elsewhere the
+        boundary stands: a terminal has no sub-run to consult.
+
+        :returns: The forced end.
+        :raises Split: One side per live end, inside a reading or a span check.
+        :raises AttemptBoundary: ``both``, elsewhere.
+        """
+        scope = self._caches.scope
+        if not (self._caches.probing or scope.cut):
+            raise both
+        ends = span_ends(self.text, arm, i, pos, both.pos)
+        live = [end for end in ends[:-1] if not self._stop_dead(arm, i, end)]
+        if not live:
+            return ends[-1]
+        record = self._recording()
+        sides = [self._side(arm, i, end, None, record) for end in (*live, ends[-1])]
+        raise self._split(sides, both.pos)
 
     def _stop_dead(self, arm: FlatArm, i: int, pos: int) -> bool:
         """Whether a reading's stop side at loop boundary ``(arm, i, pos)`` is
@@ -212,6 +238,11 @@ class Verdicts[Carry](LiveSet[Carry]):
         (:meth:`_ranked_at`). A child whose completion the ledger cannot read —
         a sub-run its caller settled on something else, a closed loop or a
         replacing entry — is ranked by the step its parent recorded instead.
+
+        The boundary frame's ends are one vector only where both sides drained
+        the SAME frame last; two readings that completed through different
+        frames — one a resumed stop's, one the take's — are ranked by the
+        fork's own step, as the island's ends are.
         """
         for depth, (left, right) in enumerate(zip(stop[5] or (), take[5] or ())):
             if left == right and left != UNSEEN:
@@ -219,12 +250,16 @@ class Verdicts[Carry](LiveSet[Carry]):
             if not depth:
                 return FORKED
             return self._ranked_at(depth - 1, stop, take, (left, right))
-        ends = zip(stop[6][-1].ends or (), take[6][-1].ends or ())
-        steps = [(a, b) for a, b in ends if a != b]
-        if steps:
-            return (
-                FORKED if min(steps[0]) < 0 else self._kept(*map(tuple, zip(steps[0])))
-            )
+        last = (stop[6][-1], take[6][-1])
+        if last[0].clone is last[1].clone and last[0].arm is last[1].arm:
+            ends = zip(last[0].ends or (), last[1].ends or ())
+            steps = [(a, b) for a, b in ends if a != b]
+            if steps:
+                return (
+                    FORKED
+                    if min(steps[0]) < 0
+                    else self._kept(*map(tuple, zip(steps[0])))
+                )
         mine, theirs = stop[7], take[7]
         if len(mine) != 2 or len(theirs) != 2:
             return FORKED

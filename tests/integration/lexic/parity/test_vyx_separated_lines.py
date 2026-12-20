@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import pytest
 
-from lexic.parsing.pda.core.errors import PdaFail
+from lexic.parsing.pda.runtime.kernel.kernel import KERNELS, DeferringKernel, kernel_for
 from tests.integration.lexic.parity.pda_parity_helpers import (
     VYX_VIEWS,
     pda_and_earley,
@@ -29,7 +29,8 @@ LATER_LINES = [
 takes the `\\`. Read as a dead stop, the run took the separator and the third
 line's ``k`` (a decline), and under a budget the reading without it survived
 (a wrong model). On the lexical views ``nl-head`` is a stop-set that runs
-longest, through the separator, and the packet declines."""
+longest, through the separator, with its stops deferred to the separator: the
+take dies at the third line, and the stop before the separator is resumed."""
 
 CROSS_WAY = [
     "!R k=\\n-:\\n# c >",
@@ -49,14 +50,16 @@ def test_a_later_line_stops_at_its_separator(text: str) -> None:
     assert got == want
 
 
-@pytest.mark.xfail(raises=PdaFail, strict=True, reason="nl-head runs longest")
 @pytest.mark.parametrize("view", ["lex", "lexns"])
 @pytest.mark.parametrize("text", LATER_LINES)
-def test_a_later_line_on_a_lexical_view_runs_through_its_separator(
+def test_a_later_line_on_a_lexical_view_resumes_its_separator_stop(
     view: str, text: str
 ) -> None:
-    """Open on the lexical views: the run takes the separator and declines."""
-    got, want = pda_and_earley(vyx_view(view, "vyx-separated"), text)
+    """On the lexical views the packet runs on the deferring kernel, and the
+    model is Earley's."""
+    compiled = vyx_view(view, "vyx-separated")
+    assert kernel_for(compiled.pda_tables(), text, KERNELS) is DeferringKernel
+    got, want = pda_and_earley(compiled, text)
     assert got == want
 
 

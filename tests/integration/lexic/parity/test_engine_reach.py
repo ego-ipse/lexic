@@ -35,8 +35,9 @@ from collections import Counter
 import pytest
 
 import lexic.parsing.pda.runtime.islands as islands_mod
+import lexic.parsing.pda.runtime.kernel.decisions as decisions_mod
+import lexic.parsing.pda.runtime.kernel.driver as driver_mod
 import lexic.parsing.pda.runtime.kernel.execution as execution_mod
-import lexic.parsing.pda.runtime.kernel.kernel as kernel_mod
 import lexic.parsing.pda.runtime.matchers as matchers_mod
 import lexic.parsing.products as products_mod
 from lexic.compile import compile_text
@@ -44,9 +45,16 @@ from lexic.parsing.earley.kernel.loop.kernel import Kernel
 from lexic.parsing.earley.resume import WindowKernel
 from lexic.parsing.pda.compiler.program.flatten import FlatClone, all_clones
 from lexic.parsing.pda.compiler.program.opcodes import BUILD_DISPATCH
+from lexic.parsing.pda.core.errors import AttemptBoundary, ProbeFork
+from lexic.parsing.pda.runtime.admission import Side
 from lexic.parsing.pda.runtime.islands import ISLAND_WINDOW
+from lexic.parsing.pda.runtime.kernel.kernel import KERNELS, kernel_for
+from lexic.parsing.pda.runtime.kernel.verdicts import verdicts as verdicts_mod
 from lexic.parsing.products import model_product
 from tests.parity_helpers import answers
+from tests.unit.lexic.parsing.pda.runtime.kernel.verdicts.side_support import (
+    span_tally,
+)
 from tools.benchmark.cases.engine_reach import INTERIOR_DELEGATE
 from tools.benchmark.cases.grammars import BENCHES
 
@@ -311,6 +319,89 @@ def test_two_ends_after_a_climb_are_ranked_on_the_predictive_path(reach):
     assert predictive == gated
 
 
+# ── a both-viable boundary settled on the predictive path ──────────────
+
+SPLIT_RUN = 'root ::= x+ [a;]* y* | z*\nx ::= "a"\ny ::= [a;]+ z*\nz ::= "b"*\n'
+"""Fuzz grammar B-3-66: inside a reading of ``x+``'s live set, ``[a;]*``
+meets a boundary taking and stopping are both viable at. No loop defers."""
+
+SPLIT_CHECK = (
+    'root ::= x [ab] y+ | "a"*\nx ::= ";"+ "a"+ | y* "ab"*\n'
+    'y ::= [a;] | "ab"? [ab]* z | "ab" z* [a;]+\nz ::= [ab]+\n'
+)
+"""Fuzz grammar B-3-188: an audit's span check over ``y`` forks at a loop
+boundary inside the check. No loop defers."""
+
+
+def _raise_boundary(_kernel, _arm, _i, _pos, both: AttemptBoundary) -> int:
+    """The terminal boundary standing wherever it is met."""
+    raise both
+
+
+def _refuse_check_fork(kernel, _sides: list[Side]) -> None:
+    """A fork inside a span check refused, as a sub-run no side can settle."""
+    raise ProbeFork(f"probe side: inside a span check at {kernel.pos}", kernel.pos)
+
+
+def _predictive(source: str, key: str, text: str):
+    """``source`` compiled with a program that defers nothing, the kernel the
+    parse of ``text`` runs, and both engines' answers on it."""
+    compiled = compile_text(source, cache_key=key)
+    product = model_product(compiled.codegen_grammar, compiled.product)
+    assert product.pda.program.deferral is None
+    kernel = kernel_for(product.pda, text, KERNELS)
+    assert kernel in (KERNELS.plain, KERNELS.nesting)
+    return compiled, product, kernel, answers(source, key, text)
+
+
+def test_a_boundary_in_a_reading_splits_and_answers_without_the_gated_engine(
+    reach, monkeypatch
+):
+    """The terminal boundary inside a reading splits into one side per end
+    instead of standing: the predictive parse answers with the gated
+    engine's model and never reaches it. Standing there, it falls back."""
+    text = "aaa"
+    compiled, product, kernel, (predictive, gated) = _predictive(
+        SPLIT_RUN, "engine-reach-split-run", text
+    )
+    assert predictive == gated
+    assert compiled.parse(text, cores=1).to_text() == text
+    assert reach["earley"] == 0, "the split fell back to the gated engine"
+    with pytest.MonkeyPatch.context() as standing:
+        standing.setattr(verdicts_mod.Verdicts, "_span_both", _raise_boundary)
+        compiled.parse(text, cores=1)
+    assert reach["earley"] == 1
+    tally, _answer = span_tally(
+        kernel, product.pda, compiled.product.executor, text, monkeypatch
+    )
+    assert tally["split", False] and not tally["split", True], tally
+
+
+def test_a_fork_in_a_span_check_settles_at_the_check_without_the_gated_engine(
+    reach, monkeypatch
+):
+    """A loop boundary forks inside an audit's span check: each carving is
+    driven to the cut text's end and settles at the check's floor, so the
+    check answers and the predictive parse is the gated engine's model,
+    never reaching it. Refusing that fork, it falls back."""
+    text = "b;;b"
+    compiled, product, kernel, (predictive, gated) = _predictive(
+        SPLIT_CHECK, "engine-reach-split-check", text
+    )
+    assert predictive == gated
+    assert compiled.parse(text, cores=1).to_text() == text
+    assert reach["earley"] == 0, "the span check fell back to the gated engine"
+    with pytest.MonkeyPatch.context() as refused:
+        refused.setattr(decisions_mod.Attempting, "_spanned_set", _refuse_check_fork)
+        compiled.parse(text, cores=1)
+    assert reach["earley"] == 1
+    tally, _answer = span_tally(
+        kernel, product.pda, compiled.product.executor, text, monkeypatch
+    )
+    assert tally["floor", True], tally
+    assert not tally["split", False] and not tally["split", True], tally
+
+
 # ── the window-gated pass-through dispatch ──────────────────────────────
 
 
@@ -355,12 +446,12 @@ def wide_hops(row, text: str) -> int:
         return real(clone, text_, pos)
 
     matchers_mod.chase_dispatch = counted
-    kernel_mod.chase_dispatch = counted
+    driver_mod.chase_dispatch = counted
     try:
         row.compiled.parse(text, cores=1)
     finally:
         matchers_mod.chase_dispatch = real
-        kernel_mod.chase_dispatch = real
+        driver_mod.chase_dispatch = real
     return seen[0]
 
 

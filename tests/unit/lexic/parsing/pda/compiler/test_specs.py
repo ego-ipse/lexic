@@ -21,6 +21,7 @@ from lexic.parsing.pda.compiler.specs import (
     StopGate,
 )
 from lexic.parsing.pda.core.charsets import CharSet
+from lexic.parsing.pda.core.loopback import Loopback
 from lexic.parsing.product import RuleRoutine
 
 
@@ -47,6 +48,9 @@ def test_loop_gates_carry_their_payloads():
     """Each loop-gate NamedTuple exposes its payload by field name."""
     cs = CharSet.from_chars(",")
     assert StopGate(cs).charset == cs
+    assert StopGate(cs).deferred is None  # a loop its stop-set cuts in place
+    loopback = Loopback(cs, ())
+    assert StopGate(cs, loopback).deferred is loopback
     assert KTupleGate(((cs,),)).windows == ((cs,),)
     peek = PeekGate(cs, cs)
     assert (peek.w, peek.take) == (cs, cs)

@@ -195,8 +195,9 @@ def test_a_watched_run_chooses_the_kernel_its_program_does(
     chosen = []
     real = trace.kernel_for
 
-    def choosing(tables, plain, nesting):
-        chosen.append(real(tables, plain, nesting))
+    def choosing(tables, text, family):
+        assert family is trace.WATCHED
+        chosen.append(real(tables, text, family))
         return chosen[-1]
 
     compiled = compile_text(grammar)

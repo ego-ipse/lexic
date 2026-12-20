@@ -269,6 +269,7 @@ def _pattern_arm(pattern: Pattern) -> FlatArm:
     arm.his = (1,)
     arm.gate_kinds = (GATE_STOP,)
     arm.gate_data = ((frozenset(), False),)
+    arm.deferred = None
     return arm
 
 
