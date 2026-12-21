@@ -20,6 +20,8 @@ def test_taxonomy_seeds_empty():
     assert not tax.arm_gates and not tax.loop_gates
     assert not tax.pn_arm_gates and not tax.pn_loop_gates
     assert not tax.ready_loop_gates
+    assert tax.loops == ({}, {}, {})
+    assert tax.loops._fields == ("attempt", "run", "deferred")
 
 
 def test_gate_accessors_are_live_views_of_the_store():

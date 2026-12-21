@@ -1,13 +1,18 @@
 """Which engine each shape REACHES — asserted, so a witness cannot go quiet.
 
 Three benchmark rows exist to hold three different routes to the gated engine,
-and this file is what makes them witnesses rather than labels:
+and this file is what makes them witnesses rather than labels. Each is
+left-recursive through a relay rule, which the fold does not read through:
 
-* ``start-fallback`` — the product's own whole-parse fallback. No island.
-* ``interior-exact`` — an island whose width the continuation analysis proves,
+* ``relay-fallback`` — the product's own whole-parse fallback. No island.
+* ``relay-exact`` — an island whose width the continuation analysis proves,
   so the sub-parse runs once.
-* ``interior-climb`` — an island whose width it cannot prove, so the window
-  doubles from :data:`ISLAND_WINDOW` until the chart stops extending.
+* ``relay-climb`` — an island whose width it cannot prove, so the window
+  doubles from :data:`ISLAND_WINDOW` until the chart stops reaching past it.
+
+The same three languages written directly (``start-fallback``,
+``interior-exact``, ``interior-climb``) reach NO engine: the fold takes their
+two recursive arms, and that is asserted here too.
 
 A fourth witness, ``INTERIOR_DELEGATE``, is not a row: it holds the one route
 no roster kernel takes — an island whose sub-parse delegates an interior rule.
@@ -30,17 +35,26 @@ from collections import Counter
 import pytest
 
 import lexic.parsing.pda.runtime.islands as islands_mod
+import lexic.parsing.pda.runtime.kernel.decisions as decisions_mod
+import lexic.parsing.pda.runtime.kernel.driver as driver_mod
 import lexic.parsing.pda.runtime.kernel.execution as execution_mod
-import lexic.parsing.pda.runtime.kernel.kernel as kernel_mod
 import lexic.parsing.pda.runtime.matchers as matchers_mod
 import lexic.parsing.products as products_mod
 from lexic.compile import compile_text
 from lexic.parsing.earley.kernel.loop.kernel import Kernel
+from lexic.parsing.earley.resume import WindowKernel
+from lexic.parsing.pda.compiler.program.flatten import FlatClone, all_clones
 from lexic.parsing.pda.compiler.program.opcodes import BUILD_DISPATCH
+from lexic.parsing.pda.core.errors import AttemptBoundary, ProbeFork
+from lexic.parsing.pda.runtime.admission import Side
 from lexic.parsing.pda.runtime.islands import ISLAND_WINDOW
+from lexic.parsing.pda.runtime.kernel.kernel import KERNELS, kernel_for
+from lexic.parsing.pda.runtime.kernel.verdicts import verdicts as verdicts_mod
 from lexic.parsing.products import model_product
-from tests.clone_walk import walk_program_clones
 from tests.parity_helpers import answers
+from tests.unit.lexic.parsing.pda.runtime.kernel.verdicts.side_support import (
+    span_tally,
+)
 from tools.benchmark.cases.engine_reach import INTERIOR_DELEGATE
 from tools.benchmark.cases.grammars import BENCHES
 
@@ -57,6 +71,7 @@ def reach_counts(monkeypatch) -> Counter[str]:
     counts: Counter[str] = Counter()
     real_parse = execution_mod.island_parse
     real_run = islands_mod.island_run
+    real_grow = vars(WindowKernel)["grow"]
     real_earley = products_mod.earley_model
     real_delegated = vars(Kernel)["_complete_delegated"]
 
@@ -65,10 +80,14 @@ def reach_counts(monkeypatch) -> Counter[str]:
         counts["exact"] += policy.window is not None
         return real_parse(tables, text, pos, name, policy)
 
-    def island_run(tables, window, delegates=None):
+    def island_run(tables, text, pos, width, delegates=None):
         counts["runs"] += 1
         counts["delegates"] = max(counts["delegates"], len(delegates or {}))
-        return real_run(tables, window, delegates)
+        return real_run(tables, text, pos, width, delegates)
+
+    def grow(self, stop):
+        counts["runs"] += 1  # a window, on the chart the last one left
+        return real_grow(self, stop)
 
     def earley_model(*args, **kwargs):
         counts["earley"] += 1
@@ -80,6 +99,7 @@ def reach_counts(monkeypatch) -> Counter[str]:
 
     monkeypatch.setattr(execution_mod, "island_parse", island_parse)
     monkeypatch.setattr(islands_mod, "island_run", island_run)
+    monkeypatch.setattr(WindowKernel, "grow", grow)
     monkeypatch.setattr(products_mod, "earley_model", earley_model)
     monkeypatch.setattr(Kernel, "_complete_delegated", complete_delegated)
     return counts
@@ -129,7 +149,7 @@ def test_start_fallback_reaches_earley_without_an_island(reach):
     catches the predictive failure and parses the document whole on the gated
     engine. This is the route no other row takes.
     """
-    row = bench("start-fallback")
+    row = bench("relay-fallback")
     model = row.compiled.parse(row.corpus, cores=1)
 
     assert reach["earley"] == 1, "the product's fallback did not run"
@@ -139,7 +159,7 @@ def test_start_fallback_reaches_earley_without_an_island(reach):
 
 def test_interior_exact_islands_once_without_falling_back(reach):
     """A provable width means ONE sub-parse and no whole-document re-parse."""
-    row = bench("interior-exact")
+    row = bench("relay-exact")
     model = row.compiled.parse(row.corpus, cores=1)
 
     assert reach["islands"] == 1
@@ -157,7 +177,7 @@ def test_interior_climb_doubles_its_window_and_still_answers(reach):
     refuses, so exactly one end composes and the climb terminates on an answer
     rather than on a refusal.
     """
-    row = bench("interior-climb")
+    row = bench("relay-climb")
     model = row.compiled.parse(row.corpus, cores=1)
 
     assert reach["islands"] == 1
@@ -184,7 +204,7 @@ def test_the_climb_count_tracks_the_document_not_a_constant(reach):
     ever stop separating, the pair has been resized into agreeing and this
     assertion says so before the counts are read.
     """
-    row = bench("interior-climb")
+    row = bench("relay-climb")
     small = climbs(len(row.corpus))
     large = climbs(len(row.full))
     assert large > small, "the two samples do not separate — widen the pair"
@@ -204,7 +224,23 @@ def test_every_engine_reach_row_asserts_a_live_counter():
     a lookup error somewhere less obvious.
     """
     names = {b.name for b in BENCHES}
+    assert {"relay-fallback", "relay-exact", "relay-climb"} <= names
     assert {"start-fallback", "interior-exact", "interior-climb"} <= names
+
+
+@pytest.mark.parametrize("name", ["start-fallback", "interior-exact", "interior-climb"])
+def test_the_direct_rows_fold_their_two_recursive_arms(reach, name: str):
+    """Written directly, the three languages run on the predictive path: the
+    fold takes both recursive arms, so nothing islands and nothing falls back,
+    and the model is the gated engine's."""
+    row = bench(name)
+    model = row.compiled.parse(row.corpus, cores=1)
+
+    assert (reach["islands"], reach["earley"]) == (0, 0), dict(reach)
+    assert model.to_text() == row.corpus
+    for text in row.accepts:  # short enough to compare whole models
+        predictive, gated = answers(row.source, f"engine-reach-direct-{name}", text)
+        assert predictive == gated, text
 
 
 # ── the delegating island, not a row ───────────────────────────────────
@@ -265,7 +301,7 @@ def test_two_ends_after_a_climb_are_ranked_on_the_predictive_path(reach):
     compose. The climb runs to the document's size, and the verdict ranks the
     two completions there: the predictive answer is the gated engine's model,
     with no fallback."""
-    # Sized like `interior-climb`: several doublings, so the row keeps
+    # Sized like `relay-climb`: several doublings, so the row keeps
     # climbing even if the initial window widens once.
     text = "q" * 2400 + "zz\n"
     compiled = compile_text(_REFUSAL, cache_key="engine-reach-refusal")
@@ -281,6 +317,89 @@ def test_two_ends_after_a_climb_are_ranked_on_the_predictive_path(reach):
     short = "q" * 40 + "zz\n"  # the model is as deep as the text: compared short
     predictive, gated = answers(_REFUSAL, "engine-reach-refusal", short)
     assert predictive == gated
+
+
+# ── a both-viable boundary settled on the predictive path ──────────────
+
+SPLIT_RUN = 'root ::= x+ [a;]* y* | z*\nx ::= "a"\ny ::= [a;]+ z*\nz ::= "b"*\n'
+"""Fuzz grammar B-3-66: inside a reading of ``x+``'s live set, ``[a;]*``
+meets a boundary taking and stopping are both viable at. No loop defers."""
+
+SPLIT_CHECK = (
+    'root ::= x [ab] y+ | "a"*\nx ::= ";"+ "a"+ | y* "ab"*\n'
+    'y ::= [a;] | "ab"? [ab]* z | "ab" z* [a;]+\nz ::= [ab]+\n'
+)
+"""Fuzz grammar B-3-188: an audit's span check over ``y`` forks at a loop
+boundary inside the check. No loop defers."""
+
+
+def _raise_boundary(_kernel, _arm, _i, _pos, both: AttemptBoundary) -> int:
+    """The terminal boundary standing wherever it is met."""
+    raise both
+
+
+def _refuse_check_fork(kernel, _sides: list[Side]) -> None:
+    """A fork inside a span check refused, as a sub-run no side can settle."""
+    raise ProbeFork(f"probe side: inside a span check at {kernel.pos}", kernel.pos)
+
+
+def _predictive(source: str, key: str, text: str):
+    """``source`` compiled with a program that defers nothing, the kernel the
+    parse of ``text`` runs, and both engines' answers on it."""
+    compiled = compile_text(source, cache_key=key)
+    product = model_product(compiled.codegen_grammar, compiled.product)
+    assert product.pda.program.deferral is None
+    kernel = kernel_for(product.pda, text, KERNELS)
+    assert kernel in (KERNELS.plain, KERNELS.nesting)
+    return compiled, product, kernel, answers(source, key, text)
+
+
+def test_a_boundary_in_a_reading_splits_and_answers_without_the_gated_engine(
+    reach, monkeypatch
+):
+    """The terminal boundary inside a reading splits into one side per end
+    instead of standing: the predictive parse answers with the gated
+    engine's model and never reaches it. Standing there, it falls back."""
+    text = "aaa"
+    compiled, product, kernel, (predictive, gated) = _predictive(
+        SPLIT_RUN, "engine-reach-split-run", text
+    )
+    assert predictive == gated
+    assert compiled.parse(text, cores=1).to_text() == text
+    assert reach["earley"] == 0, "the split fell back to the gated engine"
+    with pytest.MonkeyPatch.context() as standing:
+        standing.setattr(verdicts_mod.Verdicts, "_span_both", _raise_boundary)
+        compiled.parse(text, cores=1)
+    assert reach["earley"] == 1
+    tally, _answer = span_tally(
+        kernel, product.pda, compiled.product.executor, text, monkeypatch
+    )
+    assert tally["split", False] and not tally["split", True], tally
+
+
+def test_a_fork_in_a_span_check_settles_at_the_check_without_the_gated_engine(
+    reach, monkeypatch
+):
+    """A loop boundary forks inside an audit's span check: each carving is
+    driven to the cut text's end and settles at the check's floor, so the
+    check answers and the predictive parse is the gated engine's model,
+    never reaching it. Refusing that fork, it falls back."""
+    text = "b;;b"
+    compiled, product, kernel, (predictive, gated) = _predictive(
+        SPLIT_CHECK, "engine-reach-split-check", text
+    )
+    assert predictive == gated
+    assert compiled.parse(text, cores=1).to_text() == text
+    assert reach["earley"] == 0, "the span check fell back to the gated engine"
+    with pytest.MonkeyPatch.context() as refused:
+        refused.setattr(decisions_mod.Attempting, "_spanned_set", _refuse_check_fork)
+        compiled.parse(text, cores=1)
+    assert reach["earley"] == 1
+    tally, _answer = span_tally(
+        kernel, product.pda, compiled.product.executor, text, monkeypatch
+    )
+    assert tally["floor", True], tally
+    assert not tally["split", False] and not tally["split", True], tally
 
 
 # ── the window-gated pass-through dispatch ──────────────────────────────
@@ -305,11 +424,13 @@ without saying so.
 
 
 def wide_dispatch_clones(compiled) -> int:
-    """Wide-selecting dispatch clones reachable in the final program."""
+    """Wide-selecting dispatch clones reachable in the final program (none
+    where the start rule is islanded, and so no clone)."""
     product = model_product(compiled.codegen_grammar, compiled.product)
+    start = product.pda.program.start
     return sum(
         1
-        for one in walk_program_clones(product.pda.program.start).values()
+        for one in all_clones([start] if isinstance(start, FlatClone) else [])
         if one.wide_selectors is not None and one.mode == BUILD_DISPATCH
     )
 
@@ -325,12 +446,12 @@ def wide_hops(row, text: str) -> int:
         return real(clone, text_, pos)
 
     matchers_mod.chase_dispatch = counted
-    kernel_mod.chase_dispatch = counted
+    driver_mod.chase_dispatch = counted
     try:
         row.compiled.parse(text, cores=1)
     finally:
         matchers_mod.chase_dispatch = real
-        kernel_mod.chase_dispatch = real
+        driver_mod.chase_dispatch = real
     return seen[0]
 
 
