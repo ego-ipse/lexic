@@ -33,7 +33,7 @@ jobs:
         working-directory: head
         run: uv sync --locked --group dev
 
-      - name: Lay out the eight trees with one measurement protocol
+      - name: Lay out the five trees with one measurement protocol
         working-directory: head
         shell: bash
         run: |
@@ -46,13 +46,12 @@ jobs:
           done <<'TREES'
           mainA 800fc6d9e1ca1c498fb5527c2bb3dfb4778c13c7
           mainB 800fc6d9e1ca1c498fb5527c2bb3dfb4778c13c7
-          c0 435fc47a
-          c1 3b972a62
-          c2 f4d427f9
-          c3 53123485
-          c4 f863c367
+          small 800fc6d9e1ca1c498fb5527c2bb3dfb4778c13c7
+          large 800fc6d9e1ca1c498fb5527c2bb3dfb4778c13c7
           end c4049d2e44af2a6a0a26d146d1d14f15374c9bac
           TREES
+          uv run python -m tools.benchmark.ballast ../trees/small pda/runtime/kernel/decisions pda/runtime/kernel/sides pda/analysis/gates/windows pda/analysis/conflicts pda/compiler/continuation pda/analysis/gates/greedy pda/runtime/kernel/verdicts pda/runtime/admission pda/runtime/matchers pda/compiler/program/gating
+          uv run python -m tools.benchmark.ballast ../trees/large pda/runtime/kernel/decisions pda/runtime/kernel/sides pda/analysis/gates/windows pda/analysis/conflicts pda/compiler/continuation pda/analysis/gates/greedy pda/runtime/kernel/verdicts pda/runtime/admission pda/runtime/matchers pda/compiler/program/gating pda/runtime/kernel/execution pda/runtime/build pda/runtime/islands pda/compiler/clones pda/compiler/program/flatten pda/analysis/predicates pda/analysis/analysis pda/analysis/gates/structured pda/analysis/gates/noise pda/analysis/taxonomy pda/core/scanner pda/compiler/program/lower pda/compiler/program/specialize/passes
 
       - name: Time the trees
         working-directory: head
@@ -60,13 +59,13 @@ jobs:
         run: |
           uv run python -u -m tools.benchmark.trees_run \
             --row ${{ matrix.row }} --passes 48 \
-            --out ../r4-${{ matrix.row }}-${{ matrix.runner }}.json \
-            mainA=../trees/mainA mainB=../trees/mainB c0=../trees/c0 c1=../trees/c1 \
-            c2=../trees/c2 c3=../trees/c3 c4=../trees/c4 end=../trees/end
+            --out ../r5-${{ matrix.row }}-${{ matrix.runner }}.json \
+            mainA=../trees/mainA mainB=../trees/mainB small=../trees/small \
+            large=../trees/large end=../trees/end
 
       - uses: actions/upload-artifact@v7.0.1
         if: always()
         with:
-          name: r4-${{ matrix.row }}-${{ matrix.runner }}
-          path: r4-${{ matrix.row }}-${{ matrix.runner }}.json
+          name: r5-${{ matrix.row }}-${{ matrix.runner }}
+          path: r5-${{ matrix.row }}-${{ matrix.runner }}.json
           if-no-files-found: error
