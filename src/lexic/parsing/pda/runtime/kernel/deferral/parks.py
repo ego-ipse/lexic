@@ -1,0 +1,536 @@
+"""Parks — the state a deferred take commits, kept to resume a stop inside it.
+
+A deferred loop runs longest where it is matched, and its OWNER — the item
+whose frame-less descent reaches it — commits the take. Where the span holds a
+candidate stop, the kernel parks: the originals of the frames in flight, their
+scalars and the lengths of their sinks, as they stood at the commit. Nothing
+is copied then. A death later TAKES a park: the frames are copied, the saved
+state put back, and the owner re-run against the text cut at a stop
+(:mod:`~lexic.parsing.pda.runtime.kernel.deferral.resume`).
+
+The records here are the park, its snapshot, the keys that prove a park or
+a resumed state dead — the control signature over saved scalars, and the
+DRAINED state a cut leads to right after the owner commits — and the deferring
+kernel's three cold state records.
+"""
+
+from __future__ import annotations
+
+from bisect import bisect_right
+from collections.abc import Sequence
+from typing import Any, NamedTuple
+
+from lexic.ir import IrLeaf, IrSelf
+from lexic.parsing.pda.core.loopback import Loopback
+from lexic.parsing.pda.runtime.admission import (
+    Audit,
+    Floor,
+    RouteLane,
+    Side,
+    count_key,
+    frames_copy,
+)
+from lexic.parsing.pda.runtime.build import Frame
+from lexic.parsing.pda.runtime.kernel.verdicts.liveset import Strand
+
+__all__ = [
+    "DEFERRING_SLOTS",
+    "DeferralState",
+    "Drained",
+    "Owned",
+    "Park",
+    "ParkMemo",
+    "SetState",
+    "SideContext",
+    "Snapshot",
+    "audit_state",
+    "copies",
+    "drained_prefix",
+    "inflight",
+    "names",
+    "park_key",
+    "side_context",
+    "signature",
+    "snapshot",
+]
+
+DEFERRING_SLOTS = ("_deferral",)
+"""The deferral's state as the concrete kernels declare it: one
+:class:`DeferralState` record."""
+
+type Scalar = tuple[int, int, tuple[int, ...] | None]
+"""One frame's scalar state: its item, its count and its ends, or ``None``."""
+
+type Caps = list[list[int | None] | None]
+"""Per frame, per sink slot, the slot's length at park time — ``None`` for a
+slot unopened then, or a frame with no sinks at all."""
+
+
+class Snapshot(NamedTuple):
+    """The stack as it stood when a park was made, by reference.
+
+    :ivar frames: The ORIGINAL frames, bottom first — never copied here.
+    :ivar scalars: Each frame's :data:`Scalar` then.
+    :ivar caps: Each frame's sink lengths then (:data:`Caps`).
+    :ivar outs: Each frame's ``out`` length then.
+    :ivar marks: Each frame's sub-run mark (``Frame.start``), or ``None``: read
+        only on a clone that can root a sub-run, an unset slot costing a raise.
+    :ivar tags: The sub-runs in flight, structurally: ``(depth, id(clone))``.
+    :ivar audits: The audit runs in flight then.
+    :ivar routes: The route lane then.
+    """
+
+    frames: list[Frame[Any]]
+    scalars: tuple[Scalar, ...]
+    caps: Caps
+    outs: list[int]
+    marks: tuple[int | None, ...]
+    tags: tuple[tuple[int, int], ...]
+    audits: tuple[Audit, ...]
+    routes: RouteLane | None
+
+
+class SideContext(NamedTuple):
+    """What a park made inside a reading's drive keeps of that reading, so a
+    resume inside the live set builds a side of the same set.
+
+    :ivar floors: The side's floors then, copied.
+    :ivar ledger: Its ledger then, copied, or ``None``.
+    :ivar step: The side's fork step (``Side[7]``).
+    :ivar root: Its root output.
+    :ivar copies: Its rank copies (``Side[6]``).
+    :ivar path: The reading's path through the set's splits.
+    :ivar forks: The reading's fork steps.
+    :ivar levels: The reading's levels.
+    """
+
+    floors: list[Floor]
+    ledger: list[int] | None
+    step: tuple[int, int] | tuple[()]
+    root: list[Any] | None
+    copies: Sequence[Frame[Any]]
+    path: tuple[int, ...]
+    forks: tuple[Any, ...]
+    levels: tuple[Any, ...]
+
+
+class ParkMemo(IrLeaf[IrSelf, IrSelf]):
+    """What a park computes when it is first taken, and what its lane sets.
+
+    :ivar key: The park's dead key (:func:`park_key`), once read.
+    :ivar prefix: The drained-state prefix (:func:`drained_prefix`), once read.
+    :ivar candidates: The stops left to try, latest first; ``None`` until the
+        park is first taken.
+    :ivar side: The reading the park was made inside, or ``None`` for one the
+        live drive made — set when such a park is revived inside a set.
+    :ivar ranked: In an arm's lane, the arm's holder: the set the lane's side
+        belongs to ranks the arms, so a resume settles that arm bare.
+    """
+
+    __slots__ = ("key", "prefix", "candidates", "side", "ranked")
+
+    def __init__(self, side: SideContext | None) -> None:
+        """Start empty, inside ``side``."""
+        self.key: tuple[Any, ...] | None = None
+        self.prefix: tuple[Any, ...] | None = None
+        self.candidates: list[int] | None = None
+        self.side = side
+        self.ranked: list[Any] | None = None
+
+    def fork(self, candidates: list[int], ranked: list[Any] | None = None) -> ParkMemo:
+        """The memo of a lane's own copy of the park, over ``candidates``."""
+        forked = ParkMemo(self.side)
+        forked.key, forked.prefix, forked.candidates = self.key, self.prefix, candidates
+        forked.ranked = ranked
+        return forked
+
+
+class Park(NamedTuple):
+    """One deferred take, as its owner committed it.
+
+    :ivar snap: The stack then (:class:`Snapshot`).
+    :ivar pos: Where the span began.
+    :ivar end: Where the take ended.
+    :ivar iteration: Whether the owner is an attempted iteration (else an item).
+    :ivar depth: The owner frame's depth.
+    :ivar item: The owner item.
+    :ivar loopback: The stops the span may hold.
+    :ivar chain: The holder lists of the sub-runs the park was made inside — by
+        identity, never by a reusable id — and the outcomes that took them on.
+    :ivar carries: The drained states the park keeps alive.
+    :ivar memo: What the park learns when taken (:class:`ParkMemo`).
+    """
+
+    snap: Snapshot
+    pos: int
+    end: int
+    iteration: bool
+    depth: int
+    item: int
+    loopback: Loopback
+    chain: list[list[Any]]
+    carries: tuple[Any, ...]
+    memo: ParkMemo
+
+
+def inflight(
+    stack: list[Frame[Any]], floors: list[Floor] | None
+) -> tuple[tuple[int | None, ...], tuple[tuple[int, int], ...]]:
+    """The sub-runs in flight, read uniformly off a live stack and off a side:
+    per depth the root's mark — the frame's own start, or the floor's where
+    the side holds the sub-run as a floor — and the structural tags. One
+    representation for both, so the state a live drive dies in and the one a
+    side dies in are one key."""
+    marks: list[int | None] = []
+    for frame in stack:
+        clone = frame.clone
+        marks.append(getattr(frame, "start", None) if clone.marks_start else None)
+    if floors:
+        top = len(marks)
+        for (
+            floor
+        ) in floors:  # a suspended sub-run's floor can stand past a drained stack
+            if floor[0] < top and marks[floor[0]] is None:
+                marks[floor[0]] = floor[1]
+    tags = tuple(
+        (d, id(stack[d].clone)) for d, mark in enumerate(marks) if mark is not None
+    )
+    return tuple(marks), tags
+
+
+def snapshot(
+    stack: list[Frame[Any]],
+    floors: list[Floor] | None,
+    audits: tuple[Audit, ...],
+    routes: RouteLane | None,
+) -> tuple[Snapshot, list[list[Any]]]:
+    """One pass over ``stack``: the :class:`Snapshot`, and the chain — the
+    holders of the sub-runs in flight, the marked roots' ``out`` lists and the
+    floors' holders."""
+    caps: Caps = []
+    outs: list[int] = []
+    scalars: list[Scalar] = []
+    for frame in stack:
+        sinks = frame.sinks
+        caps.append(
+            None if sinks is None else [None if s is None else len(s) for s in sinks]
+        )
+        outs.append(len(frame.out))
+        ends = frame.ends
+        scalars.append((frame.i, frame.count, None if ends is None else tuple(ends)))
+    marks, tags = inflight(stack, floors)
+    chain = [stack[d].out for d, mark in enumerate(marks) if mark is not None]
+    if floors:
+        chain += [floor[2] for floor in floors]
+    snap = Snapshot(
+        list(stack), tuple(scalars), caps, outs, marks, tags, audits, routes
+    )
+    return snap, chain
+
+
+def side_context(caches: Any, reading: Strand | None) -> SideContext | None:
+    """The side ``caches`` drives, as a park made inside it carries it: its
+    floors, ledger, step, root, copies and ``reading``'s path, forks and
+    levels; ``None`` outside a side."""
+    side = caches.side
+    if not caches.probing or side is None:
+        return None
+    return SideContext(
+        list(side[4]),
+        None if side[5] is None else list(side[5]),
+        side[7],
+        side[3],
+        side[6],
+        reading.path if reading is not None else (),
+        reading.forks if reading is not None else (),
+        reading.levels if reading is not None else (),
+    )
+
+
+def names(chain: list[list[Any]], holder: list[Any]) -> bool:
+    """Whether ``holder`` is one of the lists ``chain`` names — by identity."""
+    return any(c is holder for c in chain)
+
+
+def copies(
+    park: Park, recording: bool, remap: dict[int, list[Any]]
+) -> list[Frame[Any]]:
+    """The resume's working frames: the park's original frames copied now
+    (:func:`frames_copy`, which forks every container empty), their scalar
+    state put back as it stood, and each sink slot given its inherited prefix
+    cut to the park-time length."""
+    snap = park.snap
+    forked = frames_copy(snap.frames, recording, remap)
+    for copy, orig, scalar, caps, mark in zip(
+        forked, snap.frames, snap.scalars, snap.caps, snap.marks
+    ):
+        copy.i, copy.count = scalar[0], scalar[1]
+        if scalar[2] is not None and copy.ends is not None:
+            copy.ends[:] = scalar[2]
+        if mark is not None:
+            copy.start = mark
+        if caps is None:
+            copy.sinks = None  # the original grew sinks after the park
+        elif copy.sinks is not None:
+            _cut_sinks(copy, orig, caps)
+        copy.inherited = None
+    return forked
+
+
+def _cut_sinks(copy: Frame[Any], orig: Frame[Any], caps: list[int | None]) -> None:
+    """Each open sink slot of ``copy`` given the values it held at park time:
+    the fork chain's prefix, then the original's own values cut to the cap."""
+    sinks = copy.sinks
+    if sinks is None:
+        return
+    deeper = orig.inherited
+    own_sinks = orig.sinks or ()
+    for at, slot in enumerate(sinks):
+        cap = caps[at] if at < len(caps) else None
+        if cap is None:
+            sinks[at] = None  # the slot was unopened at park time
+            continue
+        if slot is None:
+            continue
+        prefix = deeper.inherited_prefix(at) if deeper is not None else []
+        own = own_sinks[at] if at < len(own_sinks) else None
+        slot[:0] = [*prefix, *own[:cap]] if own else prefix
+
+
+def before_take(snap: Snapshot, depth: int, transparent: bool, i: int) -> Snapshot:
+    """``snap`` as the stack stood before item ``i`` of the frame at ``depth``
+    appended its take: a transparent frame's out is one shorter, a capturing
+    frame's cap on the item one lower."""
+    if transparent:
+        if snap.outs[depth] > 0:
+            snap.outs[depth] -= 1
+        return snap
+    caps = snap.caps[depth]
+    cap = caps[i] if caps is not None else None
+    if caps is not None and cap:
+        caps[i] = cap - 1
+    return snap
+
+
+def signature(
+    frames: list[Frame[Any]], scalars: tuple[Scalar, ...], upto: int
+) -> tuple[Any, ...]:
+    """:func:`~lexic.parsing.pda.runtime.admission.control_signature` without
+    its position, over the first ``upto`` of the park's frames and saved scalars."""
+    return (
+        upto,
+        tuple(
+            (
+                id(f.arm),
+                i,
+                count_key(f.arm, i, count, f.clone),
+                id(f.clone),
+                -1 if ends is None else ends[0],
+            )
+            for f, (i, count, ends) in zip(frames[:upto], scalars[:upto])
+        ),
+    )
+
+
+def park_key(park: Park) -> tuple[Any, ...]:
+    """The park's dead key, read off the snapshot when the park is taken or
+    exhausted: where it stood, the control state, the sub-runs in flight, the
+    audits in flight as their settle reads them (:func:`audit_state`) and
+    whether it was made inside a side."""
+    memo = park.memo
+    if memo.key is None:
+        snap = park.snap
+        memo.key = (
+            park.pos,
+            signature(snap.frames, snap.scalars, len(snap.frames)),
+            snap.tags,
+            audit_state(snap.audits),
+            memo.side is not None,
+        )
+    return memo.key
+
+
+def audit_state(audits: Sequence[Audit]) -> tuple[tuple[int, int, int, int, int], ...]:
+    """Each audit in flight as its settle reads it — the depth its sub-run
+    roots at, the entry, the attempt position, where the winner ends and how
+    many rivals it has met — the audit part of a boundary's meeting key
+    (:func:`~lexic.parsing.pda.runtime.kernel.verdicts.liveset.meeting`),
+    with no value and no id in it."""
+    return tuple(
+        (depth, idx, pos, won[0], len(rivals or ()))
+        for depth, _clone, idx, pos, won, rivals in audits
+    )
+
+
+def drained_prefix(park: Park) -> tuple[Any, ...]:
+    """Everything of the drained state but the cut: the control state the
+    resumed drive provably passes right after the owner commits — the owner
+    stepped (its item passed, or its loop one iteration longer), then every
+    frame out of items popped. A parent's scalars stand as saved, since the
+    kernel advances them at the push, so a popped-to parent out of items pops
+    too; a marked sub-run root stops the walk, its completion being its
+    attempt's to settle. Read off the saved scalars; nothing is run."""
+    snap = park.snap
+    frames, marks = snap.frames, snap.marks
+    scalars = list(snap.scalars)
+    depth = park.depth
+    i, count, ends = scalars[depth]
+    scalars[depth] = (i, count + 1, ends) if park.iteration else (i + 1, count, ends)
+    d = depth
+    while d > 0 and scalars[d][0] >= frames[d].arm.n and marks[d] is None:
+        d -= 1
+    return (
+        signature(frames, tuple(scalars), d + 1),
+        marks[: d + 1],
+        snap.tags,
+        tuple(id(a) for a in snap.audits),
+    )
+
+
+class Drained(IrLeaf[IrSelf, IrSelf]):
+    """The drained-state memo and the audit memo.
+
+    :ivar dead: Drained states proven dead.
+    :ivar live: Drained state → ``[parks alive made under it, resume died]``.
+    :ivar ctx: The drained states of the resumes in flight, innermost last.
+    :ivar sites: The states the current resume recorded at its settles.
+    :ivar pins: The audit records every recorded key names by id, held for the
+        memo's life so no id a key carries is freed for reuse.
+    """
+
+    __slots__ = ("dead", "live", "ctx", "sites", "pins")
+
+    def __init__(self) -> None:
+        """Start empty and unarmed."""
+        self.dead: set[Any] = set()
+        self.live: dict[Any, list[Any]] = {}
+        self.ctx: list[Any] = []
+        self.sites: list[Any] = []
+        self.pins: list[tuple[Audit, ...]] = []
+
+    def arrive(self, key: Any, audits: tuple[Audit, ...]) -> bool:
+        """A resumed drive standing in drained state ``key``, whose audit
+        part names ``audits`` by id: dead already, or carried by the resume
+        from here — the parks made from here keep it alive, its death is
+        recorded, and the records it names are pinned.
+
+        :returns: Whether the state is proven dead.
+        """
+        if key in self.dead:
+            return True
+        if key not in self.live:
+            self.live[key] = [0, False]
+            self.ctx.append(key)
+            self.sites.append(key)
+            self.pins.append(audits)
+        return False
+
+
+class Owned(IrLeaf[IrSelf, IrSelf]):
+    """Which sub-run owns which park, and what the last resume replaced.
+
+    :ivar named: Every holder some park's chain names, by id — the O(1) test
+        before a chain scan; holding the list keeps its id from recycling.
+    :ivar dead: The dead keys of exhausted parks (:func:`~.parks.park_key`).
+    :ivar kept: The holder of the arm an attempt kept, for its park prune.
+    :ivar arm_parks: While arms are ranked, each arm's holder id → its parks.
+    :ivar alias: A reached floor's outcome list id → the floor's holder.
+    :ivar resumed_at: ``(floor, end)`` of the last sub-scope resume: a
+        replacing entry's readable end for the ledger.
+    """
+
+    __slots__ = ("named", "dead", "kept", "arm_parks", "alias", "resumed_at")
+
+    def __init__(self) -> None:
+        """Start with nothing owned."""
+        self.named: dict[int, list[Any]] = {}
+        self.dead: set[Any] = set()
+        self.kept: list[Any] | None = None
+        self.arm_parks: dict[int, list[Park]] | None = None
+        self.alias: dict[int, list[Any]] = {}
+        self.resumed_at: tuple[int, int] | None = None
+
+
+class SetState(IrLeaf[IrSelf, IrSelf]):
+    """The live set as the deferral sees it.
+
+    :ivar reading: The reading being driven, or ``None``.
+    :ivar lineages: ``(reading, parks)`` of lanes whose reading split: revived
+        when no descendant of the path survives.
+    :ivar revived: The sides a park revived, by id, each held so its id stays
+        its own: a value question inside one is its own, not the set's.
+    :ivar in_revived: Whether the side being driven is a revived one.
+    :ivar seeded: The parks already seeded into a child's lane at a split, by id.
+    :ivar split_lane: The dying lane's parks a split passes to its lineage,
+        for a side driven outside a step (a resume's own).
+    :ivar readings: The step's readings by their sides' ids, while the step
+        drives them: what a drive knows its reading by.
+    """
+
+    __slots__ = (
+        "reading",
+        "lineages",
+        "revived",
+        "in_revived",
+        "seeded",
+        "split_lane",
+        "readings",
+    )
+
+    def __init__(self) -> None:
+        """Start outside any set."""
+        self.reading: Strand | None = None
+        self.lineages: list[tuple[Strand, list[Park]]] = []
+        self.revived: dict[int, Side] = {}
+        self.in_revived = False
+        self.seeded: dict[int, Park] = {}
+        self.split_lane: list[Park] | None = None
+        self.readings: dict[int, Strand] = {}
+
+
+class DeferralState(IrLeaf[IrSelf, IrSelf]):
+    """The deferral's whole state, one record on the kernel.
+
+    :ivar parks: The parks in scope — the live drive's, or the lane of the
+        side being driven.
+    :ivar lanes: Each live-set side's id → ``(side, its parks)``.
+    :ivar wins: The candidate window positions of the text, ascending, then
+        one past its end.
+    :ivar wi: The index into ``wins`` of the first position at or past the
+        last span's start.
+    :ivar drained: The drained-state and audit memos.
+    :ivar owned: Park ownership, and what the last resume replaced.
+    :ivar set: The live set as the deferral sees it.
+    """
+
+    __slots__ = ("parks", "lanes", "wins", "wi", "drained", "owned", "set")
+
+    def __init__(self, positions: list[int], length: int) -> None:
+        """Start with no parks, over the candidate ``positions`` of a text of
+        ``length`` characters."""
+        self.parks: list[Park] = []
+        self.lanes: dict[int, tuple[Side, list[Park]]] = {}
+        self.wins: list[int] = [*positions, length + 1]
+        self.wi = 0
+        self.drained = Drained()
+        self.owned = Owned()
+        self.set = SetState()
+
+    def spans_window(self, pos: int, end: int) -> bool:
+        """Whether a candidate window position lies in ``(pos, end)``: the
+        index of the first window past ``pos`` is kept where the cursor last
+        asked, and re-found when the cursor left it."""
+        wins, wi = self.wins, self.wi
+        if wins[wi] <= pos or (wi and wins[wi - 1] > pos):
+            wi = self.wi = bisect_right(wins, pos)
+        return end > wins[wi]
+
+    def candidate_before(self, text: str, end: int, loopback: Loopback) -> bool:
+        """Whether a window position before ``end``, from the one the last
+        :meth:`spans_window` found, heads ``loopback``."""
+        wins, at = self.wins, self.wi
+        while wins[at] < end:
+            if loopback.at(text, wins[at]):
+                return True
+            at += 1
+        return False

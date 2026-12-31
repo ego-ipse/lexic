@@ -17,6 +17,7 @@ brittle fixture.
 from __future__ import annotations
 
 import random
+from collections.abc import Callable
 
 import pytest
 
@@ -33,19 +34,24 @@ from lexic.ir import (
     IrSeq,
     IrSequence,
 )
+from lexic.model import GrammarModel
 from lexic.parsing import ParseConfig
 from lexic.parsing.earley.kernel.forest.forest import ParseTree
+from lexic.parsing.earley.kernel.forest.support.readout import longest_start_completion
 from lexic.parsing.earley.kernel.loop.kernel import Kernel
 from lexic.parsing.earley.kernel.tables.builder import compile_tables
 from lexic.parsing.earley.normalize import normalize
+from lexic.parsing.earley.resume import WindowKernel
 from lexic.parsing.lift import lift_optional_nullables
+from lexic.parsing.pda.analysis.gates.windows import MORE, Pref
 from lexic.parsing.pda.analysis.predicates import rule_alphabets
 from lexic.parsing.pda.compiler.clones import compile_clones
 from lexic.parsing.pda.core.charsets import CharSet
-from lexic.parsing.pda.core.errors import PdaFail, ProbeFork
+from lexic.parsing.pda.core.errors import IslandRefusal, PdaFail, ProbeFork
 from lexic.parsing.pda.runtime import islands
 from lexic.parsing.pda.runtime.islands import (
     ISLAND_WINDOW,
+    Extent,
     IslandEnds,
     IslandPolicy,
     bounded_window,
@@ -61,10 +67,16 @@ from tests.paths import GROUND_TRUTH
 # ── island_run ────────────────────────────────────────────────────────
 
 
+def _window(tables, text: str) -> tuple[WindowKernel, tuple[int, int] | None]:
+    """One window over the whole of ``text``, and its longest completion."""
+    kern = island_run(tables, text, 0, len(text))
+    return kern, longest_start_completion(kern)
+
+
 def test_island_run_returns_kernel_item_and_end_on_match(digit_grammar: IrAst):
     """A matching window returns the kernel and (accepting_item, end)."""
     tables = compile_tables(digit_grammar)
-    kern, best = island_run(tables, "5")
+    kern, best = _window(tables, "5")
     assert isinstance(kern, Kernel)
     assert best is not None
     item, end = best
@@ -77,7 +89,7 @@ def test_island_run_returns_none_when_the_start_rule_never_completes(
 ):
     """A window the start rule can't match returns the kernel and no completion."""
     tables = compile_tables(digit_grammar)
-    kern, best = island_run(tables, "x")
+    kern, best = _window(tables, "x")
     assert isinstance(kern, Kernel)
     assert best is None
 
@@ -85,7 +97,7 @@ def test_island_run_returns_none_when_the_start_rule_never_completes(
 def test_island_run_finds_the_longest_origin_zero_completion(sss_grammar: IrAst):
     """``s = s s / 'a'`` over 'aaa' completes at end=3, not a shorter prefix."""
     tables = compile_tables(sss_grammar)
-    _, best = island_run(tables, "aaa")
+    _, best = _window(tables, "aaa")
     assert best is not None
     _, end = best
     assert end == 3
@@ -168,12 +180,22 @@ def test_island_parse_without_follow_keeps_plain_longest_match():
     assert end == 2
 
 
-def test_island_parse_grows_past_a_window_cut_multi_char_literal():
-    """A multi-char literal cut by the window files NO item at all, and it can
-    jump the shorter arm's completion column without ever filing one there —
-    the truncation is invisible anywhere but the edge zone. The growth
-    predicate must read liveness over the zone, or the island splices a
-    truncated longest match (the short arm's end, not the long arm's)."""
+def test_island_parse_without_follow_never_scans_its_shorter_ends(monkeypatch):
+    """With no continuation evidence no shorter end can be told apart, so the
+    island answers longest-match without listing its completion ends: two
+    ends, ``a`` and ``ab``, and the scan never runs."""
+
+    def scanned(_kern):
+        raise AssertionError("listed the completion ends with no continuation")
+
+    monkeypatch.setattr(islands, "start_completion_ends", scanned)
+    _tree, end, _value = island_parse(_cross_span_tables(), "abc", 0, "x")
+    assert end == 2
+
+
+def cut_literal_tables():
+    """``x ::= pre "b" | pre "bcd"`` with ``pre ::= "a" pre | "a"`` — a long arm
+    whose literal a window edge can fall inside."""
     pre = IrRule(
         "pre",
         IrAlternation(
@@ -188,7 +210,16 @@ def test_island_parse_grows_past_a_window_cut_multi_char_literal():
             IrSequence(IrItem(IrRuleRef("pre")), IrItem(IrLiteral("bcd"))),
         ),
     )
-    tables = compile_tables(IrAst(rules=IrSeq(x, pre), start="x"))
+    return compile_tables(IrAst(rules=IrSeq(x, pre), start="x"))
+
+
+def test_island_parse_grows_past_a_window_cut_multi_char_literal():
+    """A multi-char literal across the window's stop is read past it — the
+    window carries the longest literal's reach — so it lands beyond the stop,
+    the chart reaches past it, and the window grows. Read short, it would file
+    nothing and the island would splice a truncated longest match (the short
+    arm's end, not the long arm's)."""
+    tables = cut_literal_tables()
     text = "a" * (ISLAND_WINDOW - 2) + "bcd"
     tree, end, _value = island_parse(tables, text, 0, "x")
     assert isinstance(tree, ParseTree)
@@ -234,6 +265,20 @@ def test_island_parse_refuses_derivations_that_mean_different_things():
     tables = compile_tables(compiled.codegen_grammar)
     with pytest.raises(UnsupportedConstructError, match="mean different things"):
         island_parse(tables, "a", 0, "s", IslandPolicy(executor=compiled.executor))
+
+
+ROOT_PRODUCTIONS = 'root ::= p | q\np ::= "a"\nq ::= "a"\n'
+"""Two productions of the island's own start rule over one text: siblings at
+its kept end, not an arm choice under one of them."""
+
+
+def test_island_parse_refuses_two_productions_at_an_end_short_of_the_window():
+    """The window runs past ``a``, so the productions completing there are not
+    the whole window's: both are still compared, and they mean two things."""
+    compiled = compile_text(ROOT_PRODUCTIONS, cache_key="island-root-productions")
+    tables = compile_tables(compiled.codegen_grammar)
+    with pytest.raises(UnsupportedConstructError, match="mean different things"):
+        island_parse(tables, "a;", 0, "root", IslandPolicy(executor=compiled.executor))
 
 
 def test_island_parse_decides_a_grouping_rather_than_refusing(sss_compiled):
@@ -287,7 +332,7 @@ def test_the_fast_path_declining_is_not_by_itself_ambiguity(sss_grammar: IrAst):
 def test_island_derivation_returns_the_first_derivation(sss_grammar: IrAst):
     """Given an ambiguous completion's kernel/item/end, decodes one tree."""
     tables = compile_tables(sss_grammar)
-    kern, best = island_run(tables, "aaa")
+    kern, best = _window(tables, "aaa")
     assert best is not None
     item, end = best
     tree, _value = island_derivation(kern, item, end, "s")
@@ -348,8 +393,8 @@ def _vyx_span(seed: int):
     text = generate(
         compiled.grammar.start, rules, rng=random.Random(seed), max_depth=12
     )
-    kern = Kernel(product.tables, text)
-    best = kern.longest_start_completion()
+    kern = Kernel(product.tables, text).run()
+    best = longest_start_completion(kern)
     assert best is not None
     return compiled, kern, best
 
@@ -437,7 +482,7 @@ def test_an_empty_derivation_against_a_real_none_value_refuses_as_ambiguous():
     the input for either derivation."""
     compiled = compile_text(SAME_BOUNDARY, cache_key="island-same-boundary")
     tables = compile_tables(compiled.codegen_grammar)
-    kern, best = island_run(tables, "a")
+    kern, best = _window(tables, "a")
     assert best is not None
     item, end = best
     executor = _CountingExecutor([EMPTY_RESULT, Completed(None)])
@@ -450,7 +495,7 @@ def test_two_derivations_both_meaning_none_settle_as_one_meaning(sss_grammar: Ir
     a present Python None is not an absence, and same_value must not refuse
     two derivations that agree on it."""
     tables = compile_tables(sss_grammar)
-    kern, best = island_run(tables, "aaa")
+    kern, best = _window(tables, "aaa")
     assert best is not None
     item, end = best
     executor = _CountingExecutor([Completed(None), Completed(None)])
@@ -488,28 +533,40 @@ first has a shorter one the continuation accepts.
 
 The recursion goes through `step` rather than directly, because DIRECT left
 recursion no longer islands — the fold rewrites it into a loop and builds the
-model back (:mod:`lexic.parsing.pda.compiler.leftrec.rewrite`). The fold does
+model back (:mod:`lexic.parsing.pda.compiler.descent.leftrec.rewrite`). The fold does
 not take indirect recursion, so this still reaches the island seam, which is
 what these tests are about."""
+
+
+def _watched_widths(parse: Callable[[], object]) -> list[int]:
+    """Every window width an island opens or grows to while ``parse`` runs."""
+    widths: list[int] = []
+    real_run, real_grow = islands.island_run, WindowKernel.grow
+
+    def opened(tables, text, pos, width, delegates=None):
+        """Record the first width, then open the window."""
+        widths.append(width)
+        return real_run(tables, text, pos, width, delegates)
+
+    def grown(self: WindowKernel, stop: int) -> None:
+        """Record the next width, then grow the window to it."""
+        widths.append(stop)
+        real_grow(self, stop)
+
+    islands.island_run = opened
+    WindowKernel.grow = grown
+    try:
+        parse()
+    finally:
+        islands.island_run = real_run
+        WindowKernel.grow = real_grow
+    return widths
 
 
 def _windows(source: str, text: str, key: str) -> list[int]:
     """Every island window width the production seam opens for one parse."""
     compiled = compile_text(source, cache_key=key)
-    widths: list[int] = []
-    real = islands.island_run
-
-    def watched(tables, window_text, delegates):
-        """Record the width, then run the window."""
-        widths.append(len(window_text))
-        return real(tables, window_text, delegates)
-
-    islands.island_run = watched
-    try:
-        compiled.parse(text, cores=1)
-    finally:
-        islands.island_run = real
-    return widths
+    return _watched_widths(lambda: compiled.parse(text, cores=1))
 
 
 def test_an_island_that_cannot_settle_answers_at_the_first_window():
@@ -571,21 +628,12 @@ def test_the_climb_still_grows_when_nothing_refuses():
         )
     )
     text = "a" * (ISLAND_WINDOW * 2)
-    widths: list[int] = []
-    real = islands.island_run
+    got: list[int] = []
+    widths = _watched_widths(
+        lambda: got.append(island_parse(tables, text, 0, "x", IslandPolicy())[1])
+    )
 
-    def watched(inner_tables, window_text, delegates):
-        """Record the width, then run the window."""
-        widths.append(len(window_text))
-        return real(inner_tables, window_text, delegates)
-
-    islands.island_run = watched
-    try:
-        _tree, end, _value = island_parse(tables, text, 0, "x", IslandPolicy())
-    finally:
-        islands.island_run = real
-
-    assert end == len(text)
+    assert got == [len(text)]
     assert widths == [ISLAND_WINDOW, ISLAND_WINDOW * 2], widths
 
 
@@ -628,20 +676,10 @@ def test_an_island_whose_alphabet_misses_its_continuation_parses_once():
         'step ::= expr\nterm ::= [a-z]\nop ::= "+"\nnl ::= "\\n"\n',
         cache_key="exact-window",
     )
-    widths: list[int] = []
-    real = islands.island_run
+    models: list[GrammarModel] = []
+    widths = _watched_widths(lambda: models.append(compiled.parse(text, cores=1)))
 
-    def spy(tables, window_text, delegates):
-        widths.append(len(window_text))
-        return real(tables, window_text, delegates)
-
-    islands.island_run = spy
-    try:
-        model = compiled.parse(text, cores=1)
-    finally:
-        islands.island_run = real
-
-    assert model.to_text() == text
+    assert [model.to_text() for model in models] == [text]
     # two lines, one sub-parse each, each exactly as wide as its own line's
     # expression — never the 256-character floor, never a doubling
     assert widths == [5, 3], widths
@@ -748,3 +786,154 @@ def test_an_executor_less_island_hands_back_no_value(digit_grammar: IrAst) -> No
     assert isinstance(tree, ParseTree)
     assert end == 1
     assert value is None
+
+
+# ── a refusal where the occurrence cannot go on is a miss ─────────────────
+
+_ONE_END = 'root ::= p | q\np ::= "a"\nq ::= "a"\n'
+"""One end, ``a``, derived as a ``p`` and as a ``q``: the island refuses it."""
+
+_DEAD_LONGEST = 'root ::= "a" | p | q\np ::= "ab"\nq ::= "ab"\n'
+"""Two ends: ``a`` builds one value, ``ab`` two (a ``p`` and a ``q``)."""
+
+_SHORT_REFUSES = 'root ::= p | q | "ab"\np ::= "a"\nq ::= "a"\n'
+"""Two ends: ``a`` builds two values (a ``p`` and a ``q``), ``ab`` one."""
+
+_BOTH_REFUSE = 'root ::= p | q | r | s\np ::= "a"\nq ::= "a"\nr ::= "ab"\ns ::= "ab"\n'
+"""Two ends, ``a`` and ``ab``, each built two ways."""
+
+_TWO_LIVE_ONE_DEAD = 'root ::= "a" | "ab" | p | q\np ::= "abc"\nq ::= "abc"\n'
+"""Three ends: ``a`` and ``ab`` build one value each, ``abc`` two."""
+
+
+def _refusal_parse(
+    source: str,
+    key: str,
+    text: str,
+    follow: CharSet | None,
+    windows: tuple[Pref, ...] = (),
+) -> Extent:
+    """``island_parse`` of ``source``'s start rule at 0, under a continuation."""
+    compiled = compile_text(source, cache_key=key)
+    policy = IslandPolicy(executor=compiled.executor, follow=follow, windows=windows)
+    return island_parse(
+        compile_tables(compiled.codegen_grammar), text, 0, "root", policy
+    )
+
+
+def test_a_lone_end_refusing_where_the_follow_rejects_is_a_miss() -> None:
+    """No parse continues from ``a`` when ``;`` cannot follow it, so its
+    refusal decides nothing: the island misses, as a plain ``PdaFail`` an
+    enclosing attempt reads as this island failing, not as an undecidable
+    fork and not as the document's refusal."""
+    with pytest.raises(PdaFail, match="refuses where it cannot end") as raised:
+        _refusal_parse(_ONE_END, "dead-end-one", "a;", CharSet.from_chars("b"))
+    assert not isinstance(raised.value, ProbeFork)
+
+
+def test_a_lone_end_refusing_where_the_follow_admits_still_refuses() -> None:
+    """The same island where ``;`` may follow: a parse can keep that end, so
+    the refusal stands."""
+    with pytest.raises(IslandRefusal, match="mean different things"):
+        _refusal_parse(_ONE_END, "dead-end-one", "a;", CharSet.from_chars(";"))
+
+
+def test_a_lone_end_is_dead_where_the_continuation_window_rejects() -> None:
+    """The follow admits ``;`` but the occurrence's deeper window reads ``;b``
+    and the text holds ``;z``: no continuation goes on, so it is a miss; the
+    window ``;z`` admits it, and the refusal stands."""
+    follow = CharSet.from_chars(";")
+    semi = CharSet.from_chars(";")
+    to_b = ((semi, CharSet.from_chars("b")), MORE)
+    to_z = ((semi, CharSet.from_chars("z")), MORE)
+    with pytest.raises(PdaFail, match="refuses where it cannot end"):
+        _refusal_parse(_ONE_END, "dead-end-one", "a;z", follow, (to_b,))
+    with pytest.raises(IslandRefusal):
+        _refusal_parse(_ONE_END, "dead-end-one", "a;z", follow, (to_z,))
+
+
+def test_end_of_input_follows_only_where_the_continuation_holds_eof() -> None:
+    """At the end of the input the next character is the EOF sentinel ``""``:
+    a continuation without it cannot go on there, one with it can."""
+    with pytest.raises(PdaFail, match="refuses where it cannot end"):
+        _refusal_parse(_ONE_END, "dead-end-one", "a", CharSet.from_chars(";"))
+    with pytest.raises(IslandRefusal):
+        _refusal_parse(_ONE_END, "dead-end-one", "a", CharSet.from_chars(""))
+
+
+def test_with_no_continuation_evidence_a_lone_refusal_stands() -> None:
+    """With no continuation evidence every end may go on, so the refusal at
+    the island's one end stands — at the end of the input too."""
+    with pytest.raises(IslandRefusal):
+        _refusal_parse(_ONE_END, "dead-end-one", "a", None)
+
+
+def test_a_dead_refusing_longest_end_leaves_the_one_live_end() -> None:
+    """``ab`` refuses, but ``c`` cannot follow it; ``a`` decodes and ``b`` can
+    follow it. The dead end is no reading, so the live one is the answer."""
+    _tree, end, value = _refusal_parse(
+        _DEAD_LONGEST, "dead-end-longest", "abc", CharSet.from_chars("b")
+    )
+    assert end == 1
+    assert isinstance(value, Completed)
+    assert value.value.to_text() == "a"
+
+
+def test_a_dead_refusing_longest_end_at_end_of_input_is_dropped_too() -> None:
+    """The refusing end is the end of the input and the continuation holds no
+    EOF: the shorter end answers."""
+    _tree, end, _value = _refusal_parse(
+        _DEAD_LONGEST, "dead-end-longest", "ab", CharSet.from_chars("b")
+    )
+    assert end == 1
+
+
+def test_a_live_refusing_longest_end_is_kept_as_a_refused_end() -> None:
+    """Where ``c`` may follow ``ab``, a parse could keep the refusing end, so
+    it stays one of the island's ends, recorded with its refusal for the
+    verdict to raise if it keeps that end; ``a`` is the decoded one."""
+    with pytest.raises(IslandEnds) as raised:
+        _refusal_parse(
+            _DEAD_LONGEST, "dead-end-longest", "abc", CharSet.from_chars("b", "c")
+        )
+    assert [end for _tree, end, _value in raised.value.ends] == [1]
+    assert list(raised.value.refused) == [2]
+    assert isinstance(raised.value.refused[2], IslandRefusal)
+    assert "two ends (1, 2)" in str(raised.value)
+
+
+def test_a_dead_refusing_longest_end_leaves_several_live_ends_to_the_verdict() -> None:
+    """``abc`` refuses where ``d`` cannot follow; ``a`` and ``ab`` both may go
+    on, so they are raised as the island's ends, the dead one gone."""
+    with pytest.raises(IslandEnds) as raised:
+        _refusal_parse(
+            _TWO_LIVE_ONE_DEAD, "dead-end-several", "abcd", CharSet.from_chars("b", "c")
+        )
+    assert [end for _tree, end, _value in raised.value.ends] == [1, 2]
+    texts = [
+        value.value.to_text()
+        for _tree, _end, value in raised.value.ends
+        if isinstance(value, Completed)
+    ]
+    assert texts == ["a", "ab"]
+
+
+def test_a_followable_shorter_end_that_refuses_is_a_refused_end() -> None:
+    """``a`` refuses and ``b`` may follow it: no longer the two-ends fork, but
+    the island's ends, ``ab`` decoded and ``a`` recorded as refused."""
+    with pytest.raises(IslandEnds) as raised:
+        _refusal_parse(_SHORT_REFUSES, "refused-short", "abc", CharSet.from_chars("b"))
+    assert [end for _tree, end, _value in raised.value.ends] == [2]
+    assert list(raised.value.refused) == [1]
+    assert isinstance(raised.value.refused[1], IslandRefusal)
+
+
+def test_the_one_end_left_refusing_is_an_undecidable_fork() -> None:
+    """``ab`` refuses where ``c`` cannot follow and is dropped; ``a``, the one
+    end left, refuses where ``b`` may follow it. Only the parse past the island
+    can tell whether that end is kept, so the island neither refuses the
+    document nor misses: it forks, from the refusal, naming the end."""
+    with pytest.raises(ProbeFork, match="its one followable end 1 refuses") as raised:
+        _refusal_parse(_BOTH_REFUSE, "refused-both", "abc", CharSet.from_chars("b"))
+    assert not isinstance(raised.value, IslandEnds)
+    assert isinstance(raised.value.__cause__, IslandRefusal)

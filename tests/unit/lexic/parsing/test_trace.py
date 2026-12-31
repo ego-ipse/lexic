@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import ast
+from pathlib import Path
+
 import pytest
 
 from lexic.compile import CompiledGrammar, compile_from_path, compile_text
@@ -86,9 +89,10 @@ def test_a_forking_input_probes_and_ranks() -> None:
 
     ``item`` can end after ``a`` or after ``ab``, and ``tail`` follows either,
     so both entries are tried; the THIRD probe is the split fix exploring one
-    more extent of an arm. The candidates' text is no scan: the account picks
-    up where the committed reading reads, so the one scan covers the whole
-    document.
+    more extent of an arm. The two ends that could compose are then settled
+    by a live set over both, the decider ranking them. The candidates' text
+    is no scan: the account picks up where the committed reading reads, so
+    the one scan covers the whole document.
     """
     run = watched(forking(), "abc")
     assert [event.kind for event in run.events] == [
@@ -97,9 +101,11 @@ def test_a_forking_input_probes_and_ranks() -> None:
         "probe",
         "probe",
         "rollback",
+        "probe",
         "scan",
     ]
     assert run.events[0].verdict == "attempt over 2 entries"
+    assert run.events[5].verdict == "live set over 2 ways"
     assert run.derived
 
 
@@ -230,11 +236,46 @@ def test_the_watcher_is_a_subclass_not_a_patch() -> None:
         )
 
 
+def _imported(path: Path) -> set[str]:
+    """Every module ``path`` imports, a ``from`` import's names spelled in full."""
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            found.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module is not None:
+            found.add(node.module)
+            found.update(f"{node.module}.{alias.name}" for alias in node.names)
+    return found
+
+
 def test_the_pda_package_does_not_import_the_trace() -> None:
-    """The arrow proves the cost model: the hot path cannot see the watch."""
+    """The arrow proves the cost model: the hot path cannot see the watch. The
+    kernel's docstring may NAME the watched family; no module imports it."""
     root = PROJECT_ROOT / "src" / "lexic" / "parsing" / "pda"
-    for path in root.rglob("*.py"):
-        assert "parsing.trace" not in path.read_text(encoding="utf-8"), path
+    paths = list(root.rglob("*.py"))
+    kernel = root / "runtime" / "kernel"
+    assert {kernel / "kernel.py", kernel / "deferral" / "deferring.py"} <= set(paths)
+    for path in paths:
+        imported = _imported(path)
+        assert not any(
+            name == "lexic.parsing.trace" or name.startswith("lexic.parsing.trace.")
+            for name in imported
+        ), path
+
+
+def test_the_import_reader_sees_every_spelling_of_the_trace(tmp_path: Path) -> None:
+    """The guard's reader is not blind: a plain import, a ``from`` import of the
+    module and one of a name inside it are each seen; a mention in prose is not."""
+    spellings = {
+        "import lexic.parsing.trace\n": True,
+        "from lexic.parsing import trace\n": True,
+        "from lexic.parsing.trace import watch\n": True,
+        '"""See :mod:`lexic.parsing.trace`."""\n': False,
+    }
+    for source, imports in spellings.items():
+        path = tmp_path / "probe.py"
+        path.write_text(source, encoding="utf-8")
+        assert ("lexic.parsing.trace" in _imported(path)) is imports, source
 
 
 # ── the records ───────────────────────────────────────────────────────

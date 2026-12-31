@@ -141,8 +141,10 @@ LEFTMOST_LONGEST = LeftmostLongest(
 
 It grants the licences proven for it. :data:`STOP_SET` is granted because the
 analysis files a stop-set only where its first exit is this order's answer:
-the loop runs longest, no text continues both ways two characters deep, or
-every carving builds one model. :data:`SCAN_SKIP` is granted because a run
+the loop runs longest — deferred to the stops at its loopback where one meets
+its run, which the kernel resumes latest-first when the take dies — no text
+continues both ways two characters deep, or every carving builds one model.
+:data:`SCAN_SKIP` is granted because a run
 the gate skips whole is the run this order's first slot takes. An arm taken
 over an empty sibling whose follower it starts needs no licence: it is tried
 in order, and the decider ranks the arms that end elsewhere."""

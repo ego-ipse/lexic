@@ -40,10 +40,11 @@ def accept_item(kern: Kernel) -> int:
 
     Computed on read from the final column rather than stored — one fewer
     per-parse slot, and only read a handful of times after a full run (the
-    island path reads its completion off ``longest_start_completion`` instead,
-    never this).
+    island path reads its completion off :func:`longest_start_completion` instead,
+    never this). It stops at the first item rather than reading the column
+    through :func:`start_items`, which reads all of it.
     """
-    accepts = kern.tables.codes.accept_codes
+    accepts = kern.tables.decode.accept_codes
     pk = kern.tables.packing
     bits, mask = pk.bits, pk.mask
     for it in kern.cols[len(kern.text)]:
@@ -61,6 +62,28 @@ def accept_handle(kern: Kernel) -> int:
     return (accept_item(kern) << kern.tables.packing.bits) | len(kern.text)
 
 
+def accept_handles(kern: Kernel) -> list[int]:
+    """Every whole-input completion of the start symbol, as packed handles.
+
+    One for the ordinary parse; several where the start symbol derives the
+    input through more than one production, which is not an ambiguity point in
+    the link table — the siblings live in other accepting ITEMS — and so has to
+    be enumerated here rather than found by a walk.
+    """
+    return start_handles(kern, len(kern.text))
+
+
+def start_handles(kern: Kernel, end: int) -> list[int]:
+    """:func:`start_items` at column ``end``, as packed handles.
+
+    :func:`accept_handles` at the input's end. Short of it, the productions an
+    island's kept end completes through: the island's window runs past that
+    end, so the whole-input readout never sees them.
+    """
+    bits = kern.tables.packing.bits
+    return [(item << bits) | end for item in start_items(kern, end)]
+
+
 def accept_items(kern: Kernel) -> list[int]:
     """Every completed start item spanning the whole input (origin 0).
 
@@ -70,19 +93,40 @@ def accept_items(kern: Kernel) -> list[int]:
 
     :returns: The accepting items, in chart order (empty on no parse).
     """
-    accepts = kern.tables.codes.accept_codes
-    pk = kern.tables.packing
-    bits, mask = pk.bits, pk.mask
-    n = len(kern.text)
-    return [it for it in kern.cols[n] if it >> bits in accepts and it & mask == 0]
+    return start_items(kern, len(kern.text))
+
+
+def start_items(kern: Kernel, end: int) -> list[int]:
+    """Every completed start item from origin 0 in column ``end``.
+
+    :returns: The accepting items, in chart order (empty where none ends there).
+    """
+    accepts = kern.tables.decode.accept_codes
+    bits, mask = kern.tables.packing.bits, kern.tables.packing.mask
+    return [it for it in kern.cols[end] if it >> bits in accepts and it & mask == 0]
+
+
+def longest_start_completion(kern: Kernel) -> tuple[int, int] | None:
+    """The longest completion of the start rule from origin 0 in a finished
+    chart — the island seam's span.
+
+    :returns: ``(accepting_item, end_column)`` at the latest end that has one,
+        the last accepting item found there (:func:`start_completions`), or
+        ``None`` when the start rule never completes.
+    """
+    completions = start_completions(kern)
+    if not completions:
+        return None
+    end = max(completions)
+    return completions[end], end
 
 
 def start_completion_ends(kern: Kernel) -> tuple[int, ...]:
     """Every distinct end column where the start rule completes from origin 0.
 
-    The island seam's cross-span evidence: after a windowed
-    ``longest_start_completion`` drove the chart, these are ALL the spans the
-    island could be — the (fixed) growth predicate guarantees none is
+    The island seam's cross-span evidence: after the island's window ran,
+    these are ALL the spans the island could be — the (fixed) growth
+    predicate guarantees none is
     reachable beyond the longest. More than one end is an arm choice the
     same-span gate cannot see; whether it must refuse is the caller's
     composition question.
@@ -94,13 +138,12 @@ def start_completion_ends(kern: Kernel) -> tuple[int, ...]:
 
 def start_completions(kern: Kernel) -> dict[int, int]:
     """Each end column where the start rule completes from origin 0, with the
-    last accepting item found there — packed, as
-    :meth:`~lexic.parsing.earley.kernel.loop.kernel.Kernel.longest_start_completion`
+    last accepting item found there — packed, as :func:`longest_start_completion`
     reports one and keeps the last, which is what decodes that completion.
 
     :returns: End column → accepting item.
     """
-    accepts = kern.tables.codes.accept_codes
+    accepts = kern.tables.decode.accept_codes
     bits, mask = kern.tables.packing.bits, kern.tables.packing.mask
     return {
         j: it
@@ -120,6 +163,12 @@ def root_ambiguous(kern: Kernel) -> bool:
     :class:`~lexic.parsing.earley.kernel.forest.forest.RootNode`.
     """
     return len(accept_items(kern)) > 1
+
+
+def handle_node(kern: Kernel, handle: int) -> SppfNode:
+    """The forest node a packed ``handle`` (``(item << B) | end``) stands for."""
+    item = handle >> kern.tables.packing.bits
+    return SppfNode(decode_item(kern.tables, item), handle & kern.tables.packing.mask)
 
 
 def accept_node(kern: Kernel) -> IrSelf:

@@ -2,36 +2,19 @@
 
 Every gate and licence test asks the same thing: does the predictive path give
 the answer the gated engine gives, on a document chosen to sit on the boundary
-the mechanism reads? That question has one correct shape, and it is fiddly in a
-way worth writing once:
-
-- a `PdaFail` is a **decline**, not an answer. The composed entry falls through
-  to the gated engine, so a decline beside a gated refusal is *both refusing* —
-  reading it as a divergence manufactures one per boundary document.
-- a refusal must be told apart from a model, so both are rendered to strings and
-  the caller compares those.
-
-One copy, because two drift: a change to how an engine is entered should break
-one place rather than leave a stale second answer behind.
+the mechanism reads? The rendering of each answer — a model's ``repr``,
+:data:`DECLINED` for a ``PdaFail``, :data:`REFUSED` for a text outside the
+language — is the fuzz census's, borrowed from :mod:`tools.fuzz_census` so a
+change to how an engine is entered breaks one place.
 """
 
 from __future__ import annotations
 
 from lexic.compile import CompiledGrammar, compile_text
-from lexic.exceptions import UnsupportedConstructError
-from lexic.parsing.pda.core.errors import PdaFail
-from lexic.parsing.products import (
-    ModelProduct,
-    earley_model,
-    model_product,
-    pda_model,
-)
+from lexic.parsing.products import ModelProduct, model_product
+from tools.fuzz_census import DECLINED, REFUSED, gated_answer, predictive_answer
 
-DECLINED = "declined"
-"""What the predictive path said when it refused to answer at all."""
-
-REFUSED = "refused"
-"""What an engine said when the document is not in the language."""
+__all__ = ["DECLINED", "REFUSED", "answers", "built"]
 
 
 def built(source: str, key: str) -> tuple[CompiledGrammar, ModelProduct]:
@@ -50,18 +33,7 @@ def answers(source: str, key: str, text: str) -> tuple[str, str]:
         :data:`REFUSED` — beside the gated engine's.
     """
     compiled, product = built(source, key)
-    try:
-        predictive = repr(pda_model(product.pda, text, compiled.product.executor))
-    except PdaFail:
-        predictive = DECLINED
-    except UnsupportedConstructError:
-        predictive = REFUSED
-    try:
-        gated = repr(
-            earley_model(
-                product.instance_grammar, text, compiled.product, product.tables
-            )
-        )
-    except UnsupportedConstructError:
-        gated = REFUSED
-    return predictive, gated
+    return (
+        predictive_answer(compiled, product, text),
+        gated_answer(compiled, product, text),
+    )

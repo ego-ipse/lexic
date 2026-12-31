@@ -15,7 +15,7 @@ from lexic.compile import compile_text
 from lexic.exceptions import UnsupportedConstructError
 from lexic.parsing.earley.kernel.forest.support.ambiguity import ParseConfig
 from lexic.parsing.earley.kernel.loop.kernel import Kernel
-from lexic.parsing.pda.compiler.program.flatten import clone_arms
+from lexic.parsing.pda.compiler.program.flatten import FlatClone, all_clones, clone_arms
 from lexic.parsing.pda.compiler.program.opcodes import GATE_SCAN
 from lexic.parsing.pda.compiler.tables import PdaTables
 from lexic.parsing.pda.core.errors import PdaFail
@@ -24,7 +24,6 @@ from lexic.parsing.products import (
     earley_model,
     pda_model,
 )
-from tests.clone_walk import walk_program_clones
 from tests.unit.lexic.parsing.parsing_helpers import Shortest, decider_program, prod
 
 WITNESSES = {
@@ -135,26 +134,32 @@ SECTIONS = (
     'sepr ::= ";"\n'
 )
 """Under a shortest decider ``;;`` is two sections, each an empty ``part*`` and
-its separator. Leftmost-longest gates ``sec+`` by skipping a whole ``part*``
-run and peeking for the separator, which eats the second ``;``."""
+its separator. Leftmost-longest once gated ``sec+`` by skipping a whole
+``part*`` run and peeking for the separator, which eats the second ``;``; the
+skip gate is refused now, because the take ``;`` is a character the skipped
+run itself starts with, and the grammar's answers are unchanged (EQUAL 120,
+DECLINED_REFUSED 6, WRONG 0 over every word of ``a``/``;`` up to six)."""
 
 
 def _scans(tables: PdaTables) -> bool:
-    """Whether any item of the program is gated by a scan gate."""
-    clones = walk_program_clones(tables.program.start).values()
+    """Whether any item of the program is gated by a scan gate (none where the
+    start rule is islanded, and so no clone)."""
+    start = tables.program.start
+    clones = all_clones([start] if isinstance(start, FlatClone) else [])
     return any(
         GATE_SCAN in arm.gate_kinds[: arm.n] for c in clones for arm in clone_arms(c)
     )
 
 
 def test_a_scan_gate_is_a_conflict_for_a_decider_that_does_not_grant_it() -> None:
-    """The program compiled for the shortest decider's grants carries no scan
-    gate, so the predictive parse refuses rather than read ``part*`` the
-    leftmost-longest way; the public parse is the gated engine's model."""
+    """Neither program carries a scan gate: leftmost-longest's is refused
+    because the take meets the run's FIRST, the shortest decider's because it
+    grants no skip. The predictive parse refuses rather than read ``part*``
+    the leftmost-longest way; the public parse is the gated engine's model."""
     decide = Shortest(frozenset())
     compiled = compile_text(SECTIONS, cache_key="shortest-sections")
     program = decider_program(compiled, decide)
-    assert _scans(prod(compiled).pda)
+    assert not _scans(prod(compiled).pda)
     assert not _scans(program)
     with pytest.raises(PdaFail):
         pda_model(program, ";;", compiled.executor, config=ParseConfig(decide=decide))

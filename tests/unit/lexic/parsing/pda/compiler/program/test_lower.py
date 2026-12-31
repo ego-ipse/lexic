@@ -11,13 +11,14 @@ assignment and per-item quantifier/gate flattening, through the same
 
 from __future__ import annotations
 
+from lexic.parsing.pda.compiler.program.flatten import all_clones
 from lexic.parsing.pda.compiler.program.opcodes import (
     BUILD_SEQ,
     BUILD_VALUE_STR,
     GATE_STOP,
     HI_UNBOUNDED,
 )
-from tests.clone_walk import walk_program_clones
+from tests.unit.lexic.parsing.pda.analysis.test_analysis import stop_set_notes
 from tests.unit.lexic.parsing.pda.compiler.test_clones import only_arm, pda_from_text
 
 
@@ -67,9 +68,30 @@ def test_a_stealing_rules_sole_arm_is_entered_where_its_span_is_checked():
     island. The one-item arm stays framed, carrying the take too, so a
     sub-run it roots that misses asks the island as well."""
     pda = pda_from_text('root ::= item+ ";"?\nitem ::= [a;] | "a"+ "a"\n')
-    clones = walk_program_clones(pda.program.start).values()
+    clones = all_clones([pda.program.start])
     item = next(one for one in clones if one.name == "item" and one.attempt)
     subs = {entry[4].selectors[0][2].n: entry[4] for entry in item.attempt[1]}
     assert item.longest is not None and item.longest.steals
     assert subs[2].leaf and subs[2].longest is item.longest
     assert not subs[1].leaf and subs[1].longest is item.longest
+
+
+TAKEN_AND_ATTEMPTED = 'root ::= "a" z | z* "b"+\nz ::= ";" [ab]* | "a" "b"?\n'
+"""``z``'s ``[ab]*`` is taken longest, and its ``"b"?`` meets the ``"b"+`` after
+``z*``, so ``z`` attempts too: one rule, both licences."""
+
+
+def test_an_attempted_rules_entries_carry_its_non_stealing_take():
+    """``z``'s take does not steal, yet each attempt entry carries it, both arms
+    of terminals entered as leaves: an entry matched without the take would
+    run ``[ab]*`` over the ``b`` that ``"b"+`` needs, its span unchecked."""
+    demoted, conflicts = stop_set_notes(TAKEN_AND_ATTEMPTED, "z")
+    assert demoted == ["z[1]: loop stop-set taken longest"]
+    assert conflicts == ["z[1]: loop overlap, not gatable"]
+    pda = pda_from_text(TAKEN_AND_ATTEMPTED)
+    clones = all_clones([pda.program.start])
+    z = next(one for one in clones if one.name == "z" and one.attempt)
+    assert z.longest is not None and not z.longest.steals
+    subs = [entry[4] for entry in z.attempt[1]]
+    assert [sub.selectors[0][2].n for sub in subs] == [2, 2]
+    assert all(sub.leaf and sub.longest is z.longest for sub in subs)
