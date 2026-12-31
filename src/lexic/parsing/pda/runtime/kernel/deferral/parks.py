@@ -41,6 +41,7 @@ __all__ = [
     "DrainedKey",
     "DrainedPrefix",
     "Life",
+    "Lineages",
     "Owned",
     "Park",
     "ParkKey",
@@ -48,15 +49,18 @@ __all__ = [
     "SetState",
     "SideContext",
     "Snapshot",
+    "ancestry",
     "audit_state",
     "copies",
     "drained_prefix",
     "inflight",
     "names",
     "park_key",
+    "rolled_back",
     "side_context",
     "signature",
     "snapshot",
+    "standing",
 ]
 
 DEFERRING_SLOTS = ("_deferral",)
@@ -131,7 +135,7 @@ class SideContext[Carry](NamedTuple):
     :ivar ledger: Its ledger then, copied, or ``None``.
     :ivar step: The side's fork step (``Side[7]``).
     :ivar root: Its root output.
-    :ivar copies: Its rank copies (``Side[6]``).
+    :ivar copies: Its rank copies then (``Side[6]``), as the ledger's.
     :ivar path: The reading's path through the set's splits.
     :ivar forks: The reading's fork steps.
     :ivar levels: The reading's levels.
@@ -277,11 +281,26 @@ def side_context[Carry](
         None if side[5] is None else list(side[5]),
         side[7],
         side[3],
-        side[6],
+        side[6] if side[5] is None else list(side[6]),
         reading.path if reading is not None else (),
         reading.forks if reading is not None else (),
         reading.levels if reading is not None else (),
     )
+
+
+def rolled_back[Carry](
+    ctx: SideContext[Carry], park: Park[Carry], cut: int
+) -> SideContext[Carry]:
+    """The reading of ``ctx`` with ``park``'s iteration ending at ``cut``: the
+    iteration's own frame completed there, and not at the dropped take's end,
+    on the ledger. The splits the reading came through keep what they froze."""
+    if ctx.ledger is None or not park.iteration:
+        return ctx
+    child = park.depth + 1
+    ledger = list(ctx.ledger)
+    if child < len(ledger) and ledger[child] > park.pos:
+        ledger[child] = cut
+    return ctx._replace(ledger=ledger)
 
 
 def names[Carry](chain: list[list[Carry]], holder: list[Carry]) -> bool:
@@ -428,6 +447,19 @@ def drained_prefix[Carry](park: Park[Carry]) -> DrainedPrefix:
     )
 
 
+def standing[Carry](
+    stack: list[Frame[Carry]], floors: list[Floor] | None, audits: list[Audit]
+) -> DrainedPrefix:
+    """The drained state a live ``stack`` stands in, but its position: what
+    :func:`drained_prefix` predicts of a park."""
+    scalars = tuple(
+        (f.i, f.count, None if f.ends is None else tuple(f.ends)) for f in stack
+    )
+    marks, tags = inflight(stack, floors)
+    ids = tuple(id(audit) for audit in audits)
+    return signature(stack, scalars, len(stack)), marks, tags, ids
+
+
 class Life(IrLeaf[IrSelf, IrSelf]):
     """Whether a drained state can still be reached.
 
@@ -510,12 +542,65 @@ class Owned[Carry](IrLeaf[IrSelf, IrSelf]):
         self.shared = shared
 
 
+class Lineages[Carry](IrLeaf[IrSelf, IrSelf]):
+    """One set's lanes that no reading drives with, and who lives on for whom.
+
+    :ivar waiting: ``(reading, parks)`` of each lane whose reading split or
+        died: revived when no descendant of the reading's path survives.
+    :ivar met: Who lives on for whom, oldest first, as ``(path, path)``: the
+        first reading merged into the second, the two standing in one state, or
+        its lane revived the second. The first lives while the second does.
+    :ivar taken: Per park key and cut, the paths of the readings it revived.
+    """
+
+    __slots__ = ("waiting", "met", "taken")
+
+    def __init__(self) -> None:
+        """Start with no lane waiting, no meeting and no park taken."""
+        self.waiting: list[tuple[Strand, list[Park[Carry]]]] = []
+        self.met: list[tuple[tuple[int, ...], tuple[int, ...]]] = []
+        self.taken: dict[tuple[ParkKey, int], set[tuple[int, ...]]] = {}
+
+    def living(self, readings: list[Strand], end: int) -> set[tuple[int, ...]]:
+        """Every path some reading of ``readings`` goes on from, itself or as
+        the one another lives on as. Where they all stand on one side of the
+        set's own choice, no reading of the other side lives on in them: the
+        set would settle with that side's stops untried. Once they have all
+        read the text, to ``end``, none of those stops is due: tried one by
+        one, each would only merge into them again."""
+        paths: set[tuple[int, ...]] = set()
+        for reading in readings:
+            paths.update(ancestry(reading.path))
+        ways = {reading.path[0] for reading in readings}
+        settled = len(ways) == 1 and any(reading.side[1] < end for reading in readings)
+        for gone, kept in reversed(self.met):
+            if kept in paths and not (settled and gone[0] != kept[0]):
+                paths.update(ancestry(gone))
+        return paths
+
+    def revived(self, key: ParkKey, cut: int, readings: list[Strand]) -> None:
+        """``cut`` of the state ``key`` names revived as ``readings``."""
+        paths = self.taken.setdefault((key, cut), set())
+        paths.update(reading.path for reading in readings)
+
+    def came_through(self, key: ParkKey, cut: int, path: tuple[int, ...]) -> bool:
+        """Whether the reading at ``path`` goes on from one ``cut`` of this
+        same state revived: taken again, it would revive itself without end."""
+        revived = self.taken.get((key, cut))
+        return revived is not None and not revived.isdisjoint(ancestry(path))
+
+
+def ancestry(path: tuple[int, ...]) -> list[tuple[int, ...]]:
+    """``path`` and every path it goes on from."""
+    return [path[:size] for size in range(1, len(path) + 1)]
+
+
 class SetState[Carry](IrLeaf[IrSelf, IrSelf]):
     """The live set as the deferral sees it.
 
     :ivar reading: The reading being driven, or ``None``.
-    :ivar lineages: ``(reading, parks)`` of lanes whose reading split: revived
-        when no descendant of the path survives.
+    :ivar lineages: The lanes of the readings that split or died
+        (:class:`Lineages`).
     :ivar revived: The sides a park revived, by id, each held so its id stays
         its own: a value question inside one is its own, not the set's.
     :ivar in_revived: Whether the side being driven is a revived one.
@@ -539,7 +624,7 @@ class SetState[Carry](IrLeaf[IrSelf, IrSelf]):
     def __init__(self) -> None:
         """Start outside any set."""
         self.reading: Strand | None = None
-        self.lineages: list[tuple[Strand, list[Park[Carry]]]] = []
+        self.lineages: Lineages[Carry] = Lineages()
         self.revived: dict[int, Side] = {}
         self.in_revived = False
         self.seeded: dict[int, Park[Carry]] = {}

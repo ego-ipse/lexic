@@ -20,7 +20,7 @@ from lexic.parsing.pda.runtime.admission import Floor, KernelCaches
 from lexic.parsing.pda.runtime.build import Frame
 from lexic.parsing.pda.runtime.islands import IslandEnds
 
-__all__ = ["Floors", "PENDING", "SPANNED", "UNSEEN", "next_stop", "pending"]
+__all__ = ["Floors", "PENDING", "SPANNED", "UNSEEN", "next_stop", "pending", "reopen"]
 
 PENDING, UNSEEN = -1, -2
 """A side's ledger entry for a copied frame still on its stack, and for one
@@ -389,3 +389,15 @@ def pending(ledger: list[int]) -> int:
             break
         count += 1
     return count
+
+
+def reopen[Carry](
+    ledger: list[int], copies: list[Frame[Carry]], stack: list[Frame[Carry]], depth: int
+) -> None:
+    """A side's ledger and copies from ``depth`` on, where a sub-run was run
+    again from other frames: ``stack``'s are pending, and are the copies a rank
+    reads. Copied frames past them went with the run that died, unseen. Both
+    lists go on covering every frame the side was forked with."""
+    gone = max(len(ledger) - len(stack), 0)
+    ledger[depth:] = [PENDING] * (len(stack) - depth) + [UNSEEN] * gone
+    copies[depth : len(stack)] = stack[depth:]

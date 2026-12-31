@@ -205,7 +205,7 @@ def test_a_span_check_answers_with_every_carving_that_reaches_its_end(
     assert tally["spanned", 1]
 
 
-@pytest.mark.parametrize("text", [";ab", ";ab;"])
+@pytest.mark.parametrize("text", [";ab", ";ab;ab"])
 def test_a_side_forked_in_a_span_check_settles_the_checks_floor(
     text: str, monkeypatch
 ) -> None:

@@ -125,7 +125,7 @@ class Sides[Carry](Floors[Carry]):
             root,
             floors,
             [PENDING] * len(forked) if record else None,
-            [*forked] if record else (),
+            [*forked] if record else [],
             (),
         )
 

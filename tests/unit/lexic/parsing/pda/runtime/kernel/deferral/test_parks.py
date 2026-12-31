@@ -25,6 +25,7 @@ from lexic.parsing.pda.runtime.kernel.deferral.parks import (
     Drained,
     DrainedKey,
     DrainedPrefix,
+    Lineages,
     Owned,
     Park,
     ParkKey,
@@ -37,11 +38,13 @@ from lexic.parsing.pda.runtime.kernel.deferral.parks import (
     inflight,
     names,
     park_key,
+    rolled_back,
     side_context,
     signature,
     snapshot,
 )
-from lexic.parsing.pda.runtime.kernel.verdicts.floors import SPANNED
+from lexic.parsing.pda.runtime.kernel.verdicts.floors import PENDING, SPANNED
+from lexic.parsing.pda.runtime.kernel.verdicts.liveset import Level
 from tests.unit.lexic.parsing.pda.runtime.flat_support import flat_arm, flat_clone
 from tests.unit.lexic.parsing.pda.runtime.kernel.deferral.deferral_support import (
     Values,
@@ -571,18 +574,60 @@ def test_a_park_outside_a_side_carries_no_side() -> None:
 
 
 def test_a_park_inside_a_side_copies_what_the_side_will_change() -> None:
-    """The floors and the ledger are copied — the side drives on and changes
-    them — and the step, root and rank copies are the side's own; with no
+    """The floors, the ledger and the rank copies are copied — the side drives
+    on and changes them — and the step and root are the side's own; with no
     reading named the path is empty."""
     caches = KernelCaches()
     floors: list[Any] = [(1, 0, [], [], None, None)]
     ledger = [5, 7]
     root: list[Any] = []
-    side = ([], 3, None, root, floors, ledger, (), (0, 4))
+    ranked = _stack()[0]
+    side = ([], 3, None, root, floors, ledger, ranked, (0, 4))
     caches.side, caches.probing = side, 1
     context = side_context(caches, None)
     assert context is not None
     assert context.floors == floors and context.floors is not floors
     assert context.ledger == ledger and context.ledger is not ledger
+    assert context.copies == ranked and context.copies is not ranked
     assert context.step == (0, 4) and context.root is root
     assert (context.path, context.forks, context.levels) == ((), (), ())
+
+
+# ── a resumed iteration's ends ─────────────────────────────────────────
+
+
+def test_a_resumed_iteration_ends_at_its_stop_on_the_ledger() -> None:
+    """A take of ``3..8`` resumed at 6: its own frame, one below the owner's,
+    completed at 6. The splits keep what they froze: opened again there, a
+    rank took ``b;;ab`` and ``;b;ba`` for undecided."""
+    stack = _stack()[0]
+    levels = (Level(stack, 7, {0: (8, stack[0]), 1: (8, stack[1])}),)
+    ctx = SideContext([], [PENDING, 8], (), None, stack, (1,), ((),), levels)
+    got = rolled_back(ctx, _park(stack, depth=0, iteration=True), 6)
+    assert got.ledger == [PENDING, 6]
+    assert got.levels is levels
+    assert ctx.ledger == [PENDING, 8]
+
+
+def test_an_items_take_and_a_side_without_a_ledger_roll_nothing_back() -> None:
+    """An item's span pushed no frame of its own; with no ledger nothing ranks
+    the reading."""
+    stack = _stack()[0]
+    kept = SideContext([], [PENDING, 8], (), None, stack, (1,), ((),), ())
+    assert rolled_back(kept, _park(stack, depth=0), 6) is kept
+    bare = kept._replace(ledger=None)
+    assert rolled_back(bare, _park(stack, depth=0, iteration=True), 6) is bare
+
+
+def test_a_cut_is_left_to_the_readings_it_revived_and_no_other() -> None:
+    """A reading that goes on from a revival of this cut came through it; one
+    beside it, another cut and another state did not."""
+    lineages = Lineages()
+    key = park_key(_park(_stack()[0]))
+    lineages.taken[(key, 6)] = {(0, 1)}
+    assert lineages.came_through(key, 6, (0, 1))
+    assert lineages.came_through(key, 6, (0, 1, 1, 0))
+    assert not lineages.came_through(key, 6, (0,))
+    assert not lineages.came_through(key, 6, (1, 1))
+    assert not lineages.came_through(key, 7, (0, 1))
+    assert not Lineages().came_through(key, 6, (0, 1))

@@ -20,7 +20,7 @@ list while the side drives. The lane follows the driven side, merges with the
 lane of a reading it meets, passes to a split's children as their lineage, and
 revives a reading that dies with parks left, after the step (:meth:`Deferring._driven`). An
 attempt's arms, ranked as sides, each carry their own sub-run's parks; a loop
-boundary's TAKE side carries the taken iteration's.
+boundary's TAKE side carries those the taken iteration's sub-run made.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ from lexic.parsing.earley.kernel.forest.support.ambiguity import (
 from lexic.parsing.pda.compiler.program.flatten import FlatClone
 from lexic.parsing.pda.compiler.tables import PdaTables
 from lexic.parsing.pda.core.errors import PdaFail, ProbeFork, Suspended
-from lexic.parsing.pda.runtime.admission import Audit, Floor, RouteLane, Side
+from lexic.parsing.pda.runtime.admission import Audit, Floor, Side
 from lexic.parsing.pda.runtime.build import Frame
 from lexic.parsing.pda.runtime.islands import claim_ends
 from lexic.parsing.pda.runtime.kernel.decisions import FRAMES_PER_LEVEL
@@ -50,9 +50,10 @@ from lexic.parsing.pda.runtime.kernel.deferral.parks import (
     drained_prefix,
     names,
     park_key,
+    rolled_back,
 )
 from lexic.parsing.pda.runtime.kernel.driver import PdaKernel
-from lexic.parsing.pda.runtime.kernel.verdicts.floors import PENDING
+from lexic.parsing.pda.runtime.kernel.verdicts.floors import PENDING, UNSEEN
 from lexic.parsing.pda.runtime.kernel.verdicts.liveset import (
     Split,
     Strand,
@@ -116,20 +117,17 @@ type Resumed[Carry] = tuple[int, list[Carry]] | Revived | Reentered[Carry] | Non
 """What a resume yields: the live scope's ``(end, values)``; a side's
 :class:`Revived`; a floor's :class:`Reentered`; ``None`` for a stop that dies."""
 
-type Saved[Carry] = tuple[list[Frame[Carry]], int, RouteLane | None]
-"""The live cursor a side's resume puts back: its stack, position and routes."""
-
 type Accept = Callable[[int], bool] | None
 """A test on a resumed end, where the scope needs one."""
 
 
 def ranked_lanes[Carry](
     ctx: SideContext[Carry], forked: list[Frame[Carry]]
-) -> tuple[list[int] | None, Sequence[Frame[Carry]]]:
+) -> tuple[list[int] | None, list[Frame[Carry]]]:
     """A resumed side's ledger and rank copies from the context it resumes
     into: the context's own, every frame pushed since the set fork pending."""
     if ctx.ledger is None:
-        return None, ()
+        return None, []
     ledger, old = list(ctx.ledger), ctx.copies
     rank_copies = [forked[d] if d < len(forked) else old[d] for d in range(len(ledger))]
     if len(forked) > len(ledger):  # pushed since the set fork: pending
@@ -251,6 +249,8 @@ class Resuming[Carry](PdaKernel[Carry]):
                 return None
             memo = park.memo
             cut = memo.candidates.pop(0) if memo.candidates else -1
+            if self._came_through(park, cut):
+                continue
             if memo.prefix is None:
                 memo.prefix = drained_prefix(park)  # once per park
             drained = (cut, memo.prefix)  # one control state, one future
@@ -263,6 +263,7 @@ class Resuming[Carry](PdaKernel[Carry]):
                 self._owning(park, got.root)
                 return got
             if isinstance(got, Revived):
+                self._deferral.set.lineages.revived(park_key(park), cut, got.strands)
                 return got
             if accept is not None and not accept(got[0]):
                 del self.stack[floor:]
@@ -332,6 +333,15 @@ class Resuming[Carry](PdaKernel[Carry]):
         dead = self._deferral.owned.dead
         return bool(dead) and park_key(park) in dead
 
+    def _came_through(self, park: Park[Carry], cut: int) -> bool:
+        """Whether the park's reading, its maker or the dying one, came through
+        this cut of this state already."""
+        state = self._deferral.set
+        maker = park.memo.side or state.reading
+        if maker is None or not state.lineages.taken:
+            return False
+        return state.lineages.came_through(park_key(park), cut, maker.path)
+
     def _resumed(
         self, park: Park[Carry], drained: DrainedKey, scope: str, floor: int, limit: int
     ) -> Resumed[Carry]:
@@ -364,39 +374,80 @@ class Resuming[Carry](PdaKernel[Carry]):
         self, park: Park[Carry], cut: int, scope: str, floor: int, limit: int
     ) -> Resumed[Carry]:
         """The park taken at ``cut``: the snapshot installed, the owner re-run
-        to the cut, the floors read, and the drive gone on from the commit."""
-        ctx, reading = park.memo.side, self._deferral.set.reading
-        recording = (
-            scope == SIDE and reading is not None and reading.side[5] is not None
-        )
-        if ctx is not None:
-            recording = ctx.ledger is not None
-        forked = copies(park, recording, {})
-        saved = (self.stack, self.pos, self._routes)
+        to the cut, the floors read, and the drive gone on from the commit.
+
+        :raises ProbeFork: A boundary inside a live resume's re-run goes both
+            ways, and no set stands to carry them: undecidable, not a death.
+        """
+        if scope == SIDE:
+            return self._resume_side(park, cut, limit)
+        ctx = park.memo.side
+        forked = copies(park, ctx is not None and ctx.ledger is not None, {})
         self._install(park, forked, scope, floor)
-        floors: list[Floor] = []
-        root: list[Carry] = []
         try:
             ok = self._rerun_bounded(park, cut, forked)
-            if ok:
-                floors, root = self._floors_for(park, floor, scope)
-        except PdaFail, LexicError:  # a ProbeFork from the floors included
-            ok = False
+            found = self._floors_for(park, floor, scope) if ok else None
+        except PdaFail, LexicError:
+            found = None
         except Split as split:
-            if scope != SIDE:
+            if self._caches.probing:  # the reading being driven splits
                 raise
-            return self._split_at_commit(park, forked, saved, split)
-        if ok and scope == SIDE:
-            return self._drive_side(park, forked, saved, (floors, root, limit))
-        if ok and scope == FLOOR:
-            return Reentered(floors, root)
-        if ok:
-            return self._drive_live(scope, floor, floors, root)
-        if scope == SIDE:  # the live state back: a side's saved stack
-            self.stack, self.pos, self._routes = saved
-        else:  # or the live stack cut to the floor
+            raise ProbeFork(
+                f"resume at {cut}: the stop's own run goes two ways at {split.pos};"
+                " the gated engine decides",
+                split.pos,
+            ) from None
+        if found is None:  # the live stack cut to the floor
             del self.stack[floor:]
-        return None
+            return None
+        floors, root = found
+        if scope == FLOOR:
+            return Reentered(floors, root)
+        return self._drive_live(scope, floor, floors, root)
+
+    def _resume_side(self, park: Park[Carry], cut: int, limit: int) -> Resumed[Carry]:
+        """The park taken at ``cut`` inside the live set: a side of the set,
+        built whole before its owner is re-run and the side being driven while
+        it is, so a split inside the re-run forks THIS side — its floors, and
+        a ledger where it keeps one."""
+        ctx = rolled_back(self._side_context(park), park, cut)
+        forked = copies(park, ctx.ledger is not None, {})
+        saved = (self.stack, self.pos, self._routes)
+        self._install(park, forked, SIDE, 0)
+        side = self._reopened_side(ctx, park, forked)
+        if side is None:
+            self.stack, self.pos, self._routes = saved
+            return None
+        caches = self._caches
+        outer, caches.side = caches.side, side
+        caches.probing += 1
+        try:
+            if not self._rerun_bounded(park, cut, forked):
+                return None
+            side = self._resumed_side(ctx, forked, side[4], side[3])
+        except Split as split:
+            reading = Strand(side, ctx.path, ctx.forks, ctx.levels)
+            return Revived(self._split_children(reading, split), True)
+        except ProbeFork:  # undecidable, not a death: another stop must not win
+            raise
+        except PdaFail, LexicError:
+            return None
+        finally:
+            caches.probing -= 1
+            caches.side = outer
+            self.stack, self.pos, self._routes = saved
+        return self._drive_side(ctx, side, limit)
+
+    def _reopened_side(
+        self, ctx: SideContext[Carry], park: Park[Carry], forked: list[Frame[Carry]]
+    ) -> Side | None:
+        """The side as the park left it, its owner still to run; ``None``
+        where the stack does not say how to settle a sub-run it sits inside."""
+        try:
+            floors, root = self._floors_for(park, 0, SIDE)
+        except ProbeFork:
+            return None
+        return self._resumed_side(ctx, forked, floors, root)
 
     def _install(
         self, park: Park[Carry], forked: list[Frame[Carry]], scope: str, floor: int
@@ -455,33 +506,16 @@ class Resuming[Carry](PdaKernel[Carry]):
         return self.pos, root
 
     def _drive_side(
-        self,
-        park: Park[Carry],
-        forked: list[Frame[Carry]],
-        saved: Saved[Carry],
-        found: tuple[list[Floor], list[Carry], int],
+        self, ctx: SideContext[Carry], side: Side, limit: int
     ) -> Resumed[Carry]:
         """A resumed commit inside the live set, as a side of the set driven
         to the step's limit: one strand, its split's children, or nothing."""
-        ctx = self._side_context(park, forked)
-        ledger, rank_copies = ranked_lanes(ctx, forked)
-        side: Side = (
-            forked,
-            self.pos,
-            self._routes,
-            found[1],
-            found[0],
-            ledger,
-            rank_copies,
-            ctx.step,
-        )
-        self.stack, self.pos, self._routes = saved
         self._deferral.lanes[id(side)] = (side, self._deferral.parks)
         strand = Strand(side, ctx.path, ctx.forks, ctx.levels)
         state = self._deferral.set
         was, state.reading = state.reading, strand  # parks made inside name it
         try:
-            driven = self._advance(side, found[2])
+            driven = self._advance(side, limit)
         except Split as split:
             self._deferral.lanes.pop(id(side), None)
             return Revived(self._split_children(strand, split), True)
@@ -492,52 +526,57 @@ class Resuming[Carry](PdaKernel[Carry]):
         self._deferral.lanes.pop(id(driven), None)
         return Revived([Strand(driven, ctx.path, ctx.forks, ctx.levels)], False)
 
-    def _side_context(
-        self, park: Park[Carry], forked: list[Frame[Carry]]
-    ) -> SideContext[Carry]:
+    def _side_context(self, park: Park[Carry]) -> SideContext[Carry]:
         """The reading a side resume builds into: the park's own, or the dying
-        reading's for a live-drive park revived inside a set, kept on the park."""
+        reading's for a live-drive park revived inside a set, kept on the park.
+        A split of that reading can stand deeper than the park did: the frames
+        past the park's are none of this reading's, so they read as unseen."""
         ctx = park.memo.side
-        if ctx is None:
-            reading = self._deferral.set.reading
-            recording = reading is not None and reading.side[5] is not None
+        if ctx is not None:
+            return ctx
+        reading = self._deferral.set.reading
+        if reading is None:
+            ctx = SideContext([], None, (), None, (), (), (), ())
+        else:
+            ledger, frames = None, ()
+            if reading.side[5] is not None:
+                frames = max((level.stack for level in reading.levels), key=len)
+                held = len(park.snap.frames)
+                ledger = [PENDING] * held + [UNSEEN] * (len(frames) - held)
             ctx = SideContext(
                 [],
-                [PENDING] * len(forked) if recording else None,
+                ledger,
                 (),
                 None,
-                (),
-                reading.path if reading is not None else (),
-                reading.forks if reading is not None else (),
-                reading.levels if reading is not None else (),
+                frames,
+                reading.path,
+                reading.forks,
+                reading.levels,
             )
-            park.memo.side = ctx
+        park.memo.side = ctx
         return ctx
 
-    def _split_at_commit(
+    def _resumed_side(
         self,
-        park: Park[Carry],
+        ctx: SideContext[Carry],
         forked: list[Frame[Carry]],
-        saved: Saved[Carry],
-        split: Split,
-    ) -> Resumed[Carry]:
-        """The owner's bounded re-run itself split inside the set: the
-        children, built on the installed copies."""
-        ctx = self._side_context(park, forked)
-        ledger = None if ctx.ledger is None else list(ctx.ledger)
-        side: Side = (
+        floors: list[Floor],
+        root: list[Carry],
+    ) -> Side:
+        """The side a resumed commit stands as, on the installed copies: its
+        ledger and the copies a rank reads always together, both reaching
+        every frame on the stack (:func:`ranked_lanes`)."""
+        ledger, rank_copies = ranked_lanes(ctx, forked)
+        return (
             forked,
             self.pos,
             self._routes,
-            forked[0].out,
-            [],
+            root,
+            floors,
             ledger,
-            (),
+            rank_copies,
             ctx.step,
         )
-        self.stack, self.pos, self._routes = saved
-        reading = Strand(side, ctx.path, ctx.forks, ctx.levels)
-        return Revived(self._split_children(reading, split), True)
 
     def _split_children(self, reading: Strand, split: Split) -> list[Strand]:
         """The readings a split replaces ``reading`` with, the dying lane's
@@ -546,7 +585,7 @@ class Resuming[Carry](PdaKernel[Carry]):
         state = self._deferral.set
         lane = state.split_lane
         if lane:
-            state.lineages.append((reading, lane))
+            state.lineages.waiting.append((reading, lane))
         if id(reading.side) in state.revived:
             state.revived.update((id(child.side), child.side) for child in children)
         state.split_lane = None

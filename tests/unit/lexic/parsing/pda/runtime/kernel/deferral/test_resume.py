@@ -21,7 +21,7 @@ from lexic.parsing.pda.compiler.program.opcodes import OP_REF
 from lexic.parsing.pda.core.charsets import CharSet
 from lexic.parsing.pda.core.errors import PdaFail
 from lexic.parsing.pda.core.loopback import Loopback
-from lexic.parsing.pda.runtime.admission import Floor
+from lexic.parsing.pda.runtime.admission import Floor, Side
 from lexic.parsing.pda.runtime.build import Frame
 from lexic.parsing.pda.runtime.kernel.decisions import FRAMES_PER_LEVEL, in_place_depth
 from lexic.parsing.pda.runtime.kernel.deferral.parks import (
@@ -40,7 +40,8 @@ from lexic.parsing.pda.runtime.kernel.deferral.resume import (
     ranked,
     ranked_lanes,
 )
-from lexic.parsing.pda.runtime.kernel.verdicts.floors import PENDING
+from lexic.parsing.pda.runtime.kernel.verdicts.floors import PENDING, UNSEEN
+from lexic.parsing.pda.runtime.kernel.verdicts.liveset import Level, Strand
 from lexic.parsing.products import model_product
 from tests.integration.lexic.parity.pda_parity_helpers import vyx_view
 from tests.unit.lexic.parsing.pda.runtime.flat_support import flat_arm, flat_clone
@@ -214,7 +215,21 @@ def _frames(count: int) -> list[Frame[Any]]:
 
 def test_a_side_keeping_no_ledger_resumes_keeping_none() -> None:
     """Nothing will rank it: no ledger, no rank copies."""
-    assert ranked_lanes(_context(None, _frames(2)), _frames(3)) == (None, ())
+    assert ranked_lanes(_context(None, _frames(2)), _frames(3)) == (None, [])
+
+
+def test_a_readings_frames_past_the_parks_are_unseen() -> None:
+    """A live-drive park two frames deep, revived for a reading whose split
+    stands on four: the park's own frames are open, and the two past them say
+    nothing a rank may read."""
+    kern = _kernel()
+    park, _watch = _audited_park([2], _frames(2))
+    levels = (Level(_frames(4), 0, {}),)
+    side: Side = ([], 0, None, [], [], [], [], ())
+    kern.state.set.reading = Strand(side, (1,), ((),), levels)
+    context = kern.side_context(park)
+    assert context.ledger == [PENDING, PENDING, UNSEEN, UNSEEN]
+    assert context.levels is levels and context.path == (1,)
 
 
 def test_frames_pushed_since_the_set_fork_resume_pending() -> None:
@@ -239,15 +254,14 @@ def test_a_shallower_resume_keeps_the_contexts_copies_past_its_stack() -> None:
 
 
 REVIVED = [
-    "!X:K r:@_ L31< \U00074c93:\\n\U000aa4a1\\n\\#\U00077b65 >",
-    "!X:Z L22< D:{}\\n\U0005f42a\U00049c59\\n\\## >",
-    "!X:H &P r:H L77< \U000be94d:\\nD:{}\\n\U0003faae\\n\\## >",
+    "!X:A \\# x\\ny\\na/b: a\\n \\\\na/b _a >",
+    "!R o:|a|b L2< - a.b\\n# x\\ny\\nn:n=o:a >",
+    "!X:A L2< $t [2]{a b}:\\nT: a=_ x\\ny.b >",
 ]
-"""vyx packets 387, 2970 and 1510: parks are made inside sides a park
-revived, whose drive splits again."""
+"""vyx packets in which parks are made inside sides a park revived."""
 
 
-@pytest.mark.parametrize("text", REVIVED, ids=["387", "2970", "1510"])
+@pytest.mark.parametrize("text", REVIVED, ids=["note", "lines", "table"])
 def test_a_park_made_inside_a_revived_side_carries_that_readings_levels(
     text: str,
 ) -> None:

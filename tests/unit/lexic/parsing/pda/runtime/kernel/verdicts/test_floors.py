@@ -25,6 +25,7 @@ from lexic.parsing.pda.runtime.kernel.verdicts.floors import (
     Floors,
     next_stop,
     pending,
+    reopen,
 )
 from tests.unit.lexic.parsing.pda.runtime.flat_support import flat_arm, flat_clone
 from tests.unit.lexic.parsing.pda.runtime.kernel.verdicts.side_support import (
@@ -728,3 +729,21 @@ def test_taking_a_floor_keeps_records_not_its_own(monkeypatch, entry_won) -> Non
     caches.audits.append(other)
     TAKEN(kern, [(1, 2, [], [], None, (clone, [], 0, entry_won, None))])
     assert caches.audits == [other]
+
+
+@pytest.mark.parametrize(("deep", "ledger"), [(1, [7, PENDING, UNSEEN]), (4, None)])
+def test_a_run_again_sub_run_keeps_ledger_and_copies_covering_the_same_frames(
+    deep: int, ledger: list[int] | None
+) -> None:
+    """From the floor on, the frames run again are pending and are the copies;
+    a copied frame past them stays covered, unseen. Cut to a shorter stack the
+    ledger once left its copies behind, and a later split read past its end."""
+    copies = _frames(3)
+    gone = copies[2]
+    stack = [copies[0], *_frames(deep)]
+    ends = [7, 5, 4]
+    reopen(ends, copies, stack, 1)
+    assert ends == (ledger or [7, *[PENDING] * deep])
+    assert copies[: len(stack)] == stack
+    assert copies[len(stack) :] == ([gone] if deep == 1 else [])
+    assert len(ends) == len(copies)

@@ -1347,6 +1347,39 @@ alone (a root marked below zero), which the base kernel already walked. A park s
 rank — settles the ranked arm's floor bare on resume (`RANKED`): the set's
 sides ARE the arms, so no entry is tried or audited again, and the resumed arm
 is that side's own continuation. Nothing on this path goes to Earley.
+A stop resumed inside the live set is a side of the set BEFORE its owner is
+re-run: its floors are settled and its ledger opened from the copies the park
+took, and it stands as the side being driven while the re-run goes. A boundary
+inside that re-run splits the resumed side; built after it, the split forked
+the side that had died and its readings carried a ledger of other frames.
+Ledger and rank copies are taken together or not at all. A dead or split
+reading's parks wait in the set's `Lineages` until nothing goes on from it:
+a reading merged into another lives on as the one kept, and a reading whose
+park was revived lives on as what the revival made. Counting either as dead
+revives the same park beside its own living result, once per meeting.
+Once every reading stands on one side of the set's own choice, a reading of the
+other side no longer lives on in one of them: its stops are tried before the set
+settles, unless they have all read the whole text: then each stop would only
+merge into them again (`babbabbb` ran out of steps that way). A cut that revived
+readings is noted per control state (`Lineages.taken`), and a reading that goes
+on from one of them does not take it again: that state would revive itself
+without end. The note is the reading's own, since another reading in the same
+state may be the one Earley keeps (`bb;ab;` over `q ::= r [b;]* | [ab]+ | "b"`).
+A resumed iteration ended at its stop, so the ledger says so
+(`parks.rolled_back`); with the dropped take's end the rank kept the wrong
+reading. The splits the reading came through keep what they froze: with their
+frames open again the rank had nothing to tell the readings apart by (`b;;ab`).
+A park out of stops marks its state dead even where one of them revived a
+reading. An undecidable question in the re-run of a stop inside the set is no
+death: it goes to the gated engine. A boundary that goes two ways inside a live
+resume's re-run has no set to carry it, and declines too.
+
+Known limits. Frames deeper inside a resumed iteration keep the ends the dropped
+take gave them: read as unseen, `bccc;` (`p ::= q? q r | "a"? [ac]+ | [a;]+ q`)
+declines. In the live drive an undecidable question in a stop's re-run still
+counts as its death, so another stop can win where the parse should decline. A
+loop is left before a dead take's own earlier stops are tried (`ababb;bb;`
+answers wrong).
 
 **A deferred stop-set that meets a loopback is filed hard** where the loop has
 an exit (`conflicts.defer_stop_set`, the exited branch): where a character of the loop's FIRST is in its

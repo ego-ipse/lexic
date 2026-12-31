@@ -23,12 +23,12 @@ from lexic.parsing.pda.compiler.tables import PdaTables
 from lexic.parsing.pda.core.errors import PdaFail
 from lexic.parsing.pda.core.loopback import Loopback
 from lexic.parsing.pda.runtime.admission import Audit, Floor, Side
-from lexic.parsing.pda.runtime.build import Frame
 from lexic.parsing.pda.runtime.kernel.deferral.deferring import Deferring
 from lexic.parsing.pda.runtime.kernel.deferral.parks import (
     DEFERRING_SLOTS,
     DeferralState,
     Park,
+    SideContext,
     Snapshot,
 )
 from lexic.parsing.pda.runtime.kernel.deferral.resume import RANKED, RUN, Resumed
@@ -154,6 +154,18 @@ class Watching(Deferring):
         the way, as a death site asks for it."""
         return self._next_park(parks, owned)
 
+    def has_candidate(self, end: int, loopback: Loopback) -> bool:
+        """Whether a stop before ``end`` heads ``loopback``, as a take asks."""
+        return self._has_candidate(end, loopback)
+
+    def in_cut_text(self) -> None:
+        """The run marked as one over a cut text, as a bounded re-run is."""
+        self._caches.scope.cut = True
+
+    def side_context(self, park: Park) -> SideContext:
+        """The reading a side resume of ``park`` builds into."""
+        return self._side_context(park)
+
     def resumed(self, park: Park, drained: tuple[Any, ...]) -> Resumed:
         """``park`` taken at its drained state ``drained``, at the run's scope."""
         return self._resumed(park, drained, RUN, 0, -1)
@@ -178,7 +190,7 @@ class Watching(Deferring):
         state, lanes = self._deferral.set, self._deferral.lanes
         entry = lanes.get(id(side)) if lanes else None
         laned = entry is not None and entry[0] is side and bool(entry[1])
-        outside, lineages = id(side) not in state.readings, state.lineages
+        outside, lineages = id(side) not in state.readings, state.lineages.waiting
         before = len(lineages)
         result = super()._advance(side, limit)
         if result is None and outside and laned:
@@ -188,7 +200,9 @@ class Watching(Deferring):
 
     def _lineage(self, reading: Strand, lane: list[Park]) -> None:
         """A dead step reading's lane recorded; a lane already held counted."""
-        held = any(parks is lane for _reading, parks in self._deferral.set.lineages)
+        held = any(
+            parks is lane for _reading, parks in self._deferral.set.lineages.waiting
+        )
         self.counts["lineage"] += 1
         self.counts["lineage, held already"] += held
         super()._lineage(reading, lane)
@@ -262,17 +276,11 @@ class Watching(Deferring):
             len(ledger) >= len(level.stack) for level in side.levels
         )
 
-    def _drive_side(
-        self,
-        park: Park,
-        forked: list[Frame[Any]],
-        saved: tuple[Any, Any, Any],
-        found: tuple[list[Floor], list[Any], int],
-    ) -> Resumed:
+    def _drive_side(self, ctx: SideContext, side: Side, limit: int) -> Resumed:
         """A resumed side's drive, the park points inside it noted as revived."""
         self.counts["reviving"] += 1
         try:
-            return super()._drive_side(park, forked, saved, found)
+            return super()._drive_side(ctx, side, limit)
         finally:
             self.counts["reviving"] -= 1
 

@@ -3094,3 +3094,10 @@ layout: `core/loopback.py`, `program/deferral.py`, `runtime/kernel/driver.py`,
 refusal at an end the island's occurrence cannot go on from is a miss, and a
 refusing end it can go on from is a reading whose refusal the verdict raises
 only where it keeps that end, with both witnesses.
+
+## A resumed stop is a side before its owner re-runs (2026-12-31)
+
+`decisions.md`'s stop-set entry: the resumed side is built and driven as the
+side before the re-run, ledger and rank copies go together, and `Lineages`
+says which readings live on as another and which cut a reading came through; a
+resumed iteration ends at its stop. The limits are listed there.

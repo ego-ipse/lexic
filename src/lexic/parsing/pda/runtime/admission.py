@@ -9,7 +9,6 @@ attempt/probe DRIVERS stay methods — their group writes the cursor's own state
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from typing import Any, NamedTuple
 
 from lexic.exceptions import EngineInvariantError
@@ -88,7 +87,7 @@ type Side = tuple[
     list[Any],
     list[Floor],
     list[int] | None,
-    Sequence[Frame],
+    list[Frame],
     tuple[int, int] | tuple[()],
 ]
 """One resumable boundary side: its forked stack, its position, its route lane,

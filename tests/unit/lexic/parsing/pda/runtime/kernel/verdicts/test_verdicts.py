@@ -626,7 +626,7 @@ def test_a_terminal_boundary_in_a_reading_splits_on_the_plain_kernel(
     assert classify(compiled, product, text).kind == "DECLINED_REFUSED"
 
 
-@pytest.mark.parametrize("text", [";ab", ";aba", ";ab;", ";abaa"])
+@pytest.mark.parametrize("text", [";ab", ";aba", ";ab;ab", ";abaa"])
 def test_a_terminal_boundary_splits_in_a_reading_and_in_a_span_check(
     text: str, monkeypatch
 ) -> None:
