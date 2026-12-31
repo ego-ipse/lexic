@@ -1899,9 +1899,11 @@ engine reads a carving:
   did is still a step, as Earley's chain boundaries are. The one exception is
   an iteration at a boundary whose loop had taken nothing: it may be
   zero-width, which the loop's carving drops, so it forks. It cannot be where
-  a frame from the iteration up passed a mandatory literal or class, so there
-  the step is ranked: a later vyx line, whose iteration read the `\n`
-  separator before its run forked, is ranked like the first.
+  a frame from the iteration up passed a mandatory item that reads text — a
+  literal, a class, or a reference to a rule that never matches nothing, which
+  is a clone without a `default` — so there the step is ranked: a later vyx
+  line, whose iteration read the `\n` separator before its run forked, is
+  ranked like the first.
 - **An open child** at a convergence ends somewhere in the sides' common
   future; it is ranked only where every end it can reach ranks the same way
   (`_kept_open`), whatever the decider. Leftmost-longest's slot is the end

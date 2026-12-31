@@ -398,6 +398,13 @@ def test_a_resumed_stop_leaves_the_rank_decided(grammar: str, text: str) -> None
     assert _relation(grammar, text) == "EQUAL"
 
 
+def test_an_iteration_past_a_rule_that_reads_text_is_ranked() -> None:
+    """The iteration of ``p`` the two readings part in had passed ``x``, which
+    never matches nothing, so it isn't one the loop's carving drops. Taken for
+    empty, the two were left undecided."""
+    assert _relation(LOOP_OF_CLASSES, ";;;ac") == "EQUAL"
+
+
 def test_an_undecidable_question_in_a_stops_run_is_no_death() -> None:
     """The right stop's own run asks what only the gated engine can answer, and
     the parse declines with that question. Counted as the stop's death, the
@@ -428,14 +435,6 @@ r ::= [a;] "b"?
                 strict=True, reason="an arm's end is offered before its stop has died"
             ),
             id="arm-end",
-        ),
-        pytest.param(
-            LOOP_OF_CLASSES,
-            ";;;ac",
-            marks=pytest.mark.xfail(
-                strict=True, reason="the rank cannot see that the iteration read text"
-            ),
-            id="iteration-width",
         ),
         pytest.param(
             """# @lexical q r s

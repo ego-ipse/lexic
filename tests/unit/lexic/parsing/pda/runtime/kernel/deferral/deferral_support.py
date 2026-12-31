@@ -23,6 +23,7 @@ from lexic.parsing.pda.compiler.tables import PdaTables
 from lexic.parsing.pda.core.errors import PdaFail
 from lexic.parsing.pda.core.loopback import Loopback
 from lexic.parsing.pda.runtime.admission import Audit, Floor, Side
+from lexic.parsing.pda.runtime.build import Frame
 from lexic.parsing.pda.runtime.kernel.deferral.deferring import Deferring
 from lexic.parsing.pda.runtime.kernel.deferral.parks import (
     DEFERRING_SLOTS,
@@ -43,6 +44,7 @@ __all__ = [
     "AUDITED",
     "Dying",
     "Resume",
+    "Splitting",
     "Values",
     "Watching",
     "WatchingNesting",
@@ -345,6 +347,17 @@ class Dying(Watching):
     ) -> Resumed:
         """The cut dies."""
         return None
+
+
+class Splitting(Watching):
+    """:class:`Watching` whose every stop's own run comes to a boundary that
+    goes two ways, as a boundary over a cut text can outside any reading."""
+
+    __slots__ = ()
+
+    def _rerun_bounded(self, park: Park, cut: int, forked: list[Frame]) -> bool:
+        """The re-run splits where the park began."""
+        raise self._split([], park.pos)
 
 
 class WatchingNesting(Watching):

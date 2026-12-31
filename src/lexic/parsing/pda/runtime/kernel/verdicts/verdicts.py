@@ -330,8 +330,8 @@ class Verdicts[Carry](LiveSet[Carry]):
         """The rank by where the child at depth ``child`` completed on the two
         sides — an iteration of a loop unless ``whole`` — at a convergence at
         ``at``. An iteration that ends at the boundary is zero-width unless the
-        boundary's loop took something, or a frame from the child up passed a
-        terminal it had to read."""
+        boundary's loop took something, or a frame from the child up passed an
+        item that had to read text."""
         if UNSEEN in ends or ends == (PENDING, PENDING):
             return FORKED
         if not whole and not self._takes_longest():
@@ -340,7 +340,7 @@ class Verdicts[Carry](LiveSet[Carry]):
             not whole
             and ends[0] == self.pos
             and not self.stack[-1].count
-            and not any(_read_a_terminal(frame) for frame in self.stack[child:])
+            and not any(_read_text(frame) for frame in self.stack[child:])
         ):
             return FORKED
         if PENDING in ends:
@@ -516,11 +516,19 @@ def _whole_run(frame: Frame[Any], pos: int) -> bool:
     )
 
 
-def _read_a_terminal(frame: Frame) -> bool:
-    """Whether ``frame`` passed a mandatory literal or class, so its span so
-    far is not empty."""
+def _read_text(frame: Frame) -> bool:
+    """Whether ``frame`` passed a mandatory item that reads text: a literal, a
+    class, or a reference to a clone with no arm that matches nothing (its
+    ``default``). Its span so far is then not empty."""
     arm = frame.arm
     return any(
-        arm.los[j] > 0 and arm.kinds[j] in TERMINAL_OPS
+        arm.los[j] > 0
+        and (
+            arm.kinds[j] in TERMINAL_OPS
+            or (
+                isinstance(arm.payloads[j], FlatClone)
+                and arm.payloads[j].default is None
+            )
+        )
         for j in range(frame.suspended())
     )

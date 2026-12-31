@@ -19,7 +19,7 @@ import pytest
 
 from lexic.parsing.pda.compiler.program.opcodes import OP_REF
 from lexic.parsing.pda.core.charsets import CharSet
-from lexic.parsing.pda.core.errors import PdaFail
+from lexic.parsing.pda.core.errors import PdaFail, ProbeFork
 from lexic.parsing.pda.core.loopback import Loopback
 from lexic.parsing.pda.runtime.admission import Floor, Side
 from lexic.parsing.pda.runtime.build import Frame
@@ -47,6 +47,7 @@ from tests.integration.lexic.parity.pda_parity_helpers import vyx_view
 from tests.unit.lexic.parsing.pda.runtime.flat_support import flat_arm, flat_clone
 from tests.unit.lexic.parsing.pda.runtime.kernel.deferral.deferral_support import (
     Dying,
+    Splitting,
     Values,
     Watching,
     audit,
@@ -88,6 +89,15 @@ def test_a_park_is_resumed_at_its_latest_stop_first() -> None:
     assert cuts(first) == [5, 2]
     assert [r.ok for r in first] == [False, True]
     assert model == earley(compiled, product, text)
+
+
+def test_a_live_stops_run_that_goes_two_ways_is_left_to_the_gated_engine() -> None:
+    """No set stands to carry the two ways, so the parse declines with the
+    question; the split itself is no failure a parse may end with."""
+    compiled, product = built(LATEST, "live-split")
+    kern = Splitting(product.pda, "<a\\nk\\n!>", compiled.product.executor)
+    with pytest.raises(ProbeFork, match="the stop's own run goes two ways"):
+        kern.run()
 
 
 def test_every_stop_tried_lies_strictly_inside_its_take() -> None:

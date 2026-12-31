@@ -380,6 +380,25 @@ def test_a_step_the_ledger_cannot_read_forks(
 
 
 @pytest.mark.parametrize(
+    ("empty", "verdict"), [(None, TAKE), (flat_arm(0), FORKED)], ids=["never", "may-be"]
+)
+def test_an_iteration_past_a_reference_is_read_by_whether_that_can_be_empty(
+    empty: FlatArm | None, verdict: int
+) -> None:
+    """The iteration's frame passed a mandatory reference. A clone with no
+    default never matches nothing, so the iteration has read text and its step
+    ranks; one with a default may, and the step forks."""
+    kern = _boundary(_in_a_loop(), 0)
+    top = kern.stack[-1]
+    passed = flat_clone(default=empty)
+    top.arm = flat_arm(
+        2, kinds=(OP_REF1, OP_REF1), los=(1, 1), payloads=(passed, passed)
+    )
+    top.i = 2  # in its second item, the first one passed
+    assert _ranked(kern, [10, 2], [10, 5]) == verdict
+
+
+@pytest.mark.parametrize(
     ("decide", "at", "verdict"),
     [
         (LEFTMOST_LONGEST, 4, TAKE),
