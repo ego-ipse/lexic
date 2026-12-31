@@ -106,6 +106,16 @@ class ProductExecutor[Carry]:
         """Complete a whole derivation, where producing no value is an error."""
         return complete_product(root, self._routines, wants_spans=self.wants_spans)
 
+    def matched_value(self, name: str, text: str) -> Completed[Carry] | None:
+        """What rule ``name`` completes to over ``text``, where its value IS its
+        matched text: every derivation of the span builds this one value, so
+        none is needed. ``None`` for any other rule."""
+        routine = self._routines.get(name)
+        construction = None if routine is None else routine.matching
+        if construction is None:
+            return None
+        return Completed(construction.call(**{construction.matched: text}))
+
     def replay(self, root: ParseTree, results: ResultMemo[Carry]) -> Carry:
         """Complete a derivation while reusing and extending ``results``."""
         return complete_product(

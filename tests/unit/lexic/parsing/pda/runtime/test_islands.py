@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import random
 from collections.abc import Callable
+from unittest.mock import Mock
 
 import pytest
 
@@ -40,6 +41,7 @@ from lexic.parsing.earley.kernel.forest.forest import ParseTree
 from lexic.parsing.earley.kernel.forest.support.readout import longest_start_completion
 from lexic.parsing.earley.kernel.loop.kernel import Kernel
 from lexic.parsing.earley.kernel.tables.builder import compile_tables
+from lexic.parsing.earley.kernel.tables.records import ParserTables
 from lexic.parsing.earley.normalize import normalize
 from lexic.parsing.earley.resume import WindowKernel
 from lexic.parsing.lift import lift_optional_nullables
@@ -513,6 +515,64 @@ def test_authored_arm_past_the_second_derivation_still_refuses():
         island_derivation(
             kern, item, end, "vyx", policy=IslandPolicy(executor=compiled.executor)
         )
+
+
+# ── an island whose value is its matched text reads it off the text ─────
+
+OWN_TEXT = (
+    "root ::= word tail\n"
+    'word ::= [a-z]+ | [a-z]* "_" [a-z_]*\n'
+    'tail ::= ("_" | [a-z])*\n'
+)
+"""``word`` is its matched text whichever arm, and whichever ``_``, derives it."""
+
+NO_TREE = Mock(side_effect=AssertionError("a derivation was built"))
+
+
+def _own_text(name: str) -> tuple[ParserTables, ProductExecutor]:
+    """Rule ``name``'s island tables over :data:`OWN_TEXT`, and what completes it."""
+    compiled = compile_text(OWN_TEXT, cache_key="island-own-text")
+    product = model_product(compiled.codegen_grammar, compiled.product)
+    return product.pda.island_tables(name), compiled.product.executor
+
+
+@pytest.mark.parametrize("text", ["ab", "a_b", "a_b_", "xa_b_c"])
+def test_an_own_text_island_completes_without_a_derivation(monkeypatch, text) -> None:
+    """No tree is built, and the value is the one the tree would have built."""
+    tables, executor = _own_text("word")
+    pos = text.startswith("x")
+    kern = Kernel(tables, text[pos:]).run()
+    best = longest_start_completion(kern)
+    assert best is not None
+    built, _value = island_derivation(kern, *best, "word")
+    expected = executor.splice(built)
+    monkeypatch.setattr(islands, "FastTree", NO_TREE)
+    monkeypatch.setattr(islands, "island_derivation", NO_TREE)
+    tree, end, value = island_parse(
+        tables, text, int(pos), "word", IslandPolicy(executor=executor)
+    )
+    assert (value, end) == (expected, len(text) - pos)
+    assert executor.splice(tree) == expected
+
+
+def test_every_end_of_an_own_text_island_carries_its_own_slice(monkeypatch) -> None:
+    """Several followable ends are each their own span of the text."""
+    tables, executor = _own_text("word")
+    policy = IslandPolicy(executor=executor, follow=CharSet(frozenset("b_")))
+    monkeypatch.setattr(islands, "FastTree", NO_TREE)
+    with pytest.raises(IslandEnds) as raised:
+        island_parse(tables, "a_b_", 0, "word", policy)
+    assert [(end, value) for _tree, end, value in raised.value.ends] == [
+        (end, executor.matched_value("word", "a_b_"[:end])) for end in (1, 2, 3, 4)
+    ]
+
+
+def test_an_island_with_an_interior_still_builds_its_derivation(monkeypatch) -> None:
+    """``root`` captures two rules, so its value is not its text."""
+    tables, executor = _own_text("root")
+    monkeypatch.setattr(islands, "FastTree", NO_TREE)
+    with pytest.raises(AssertionError, match="a derivation was built"):
+        island_parse(tables, "a", 0, "root", IslandPolicy(executor=executor))
 
 
 # ── the window climb stops at the first window that refuses ─────────────

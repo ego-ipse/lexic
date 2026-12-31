@@ -31,9 +31,7 @@ def matches_own_text(routine: RuleRoutine | None) -> bool:
     :returns: ``True`` when the completion fills a field from the rule's own
         extent, which is what lets its clone be compiled match-only.
     """
-    if routine is None or routine.construction is None:
-        return False
-    return bool(routine.construction.matched)
+    return routine is not None and routine.matching is not None
 
 
 def extent_consult(

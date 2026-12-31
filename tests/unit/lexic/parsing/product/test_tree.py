@@ -354,6 +354,31 @@ def test_matched_construction_uses_the_whole_subtree_text_not_a_capture():
     assert result.value == "123"
 
 
+def test_a_matched_value_is_what_any_derivation_of_the_text_completes_to() -> None:
+    """Asked by rule and text, a value_str rule completes as its tree does,
+    whichever way the tree carves the text."""
+    matched_ctor = Construction(_Rec, ("value",), frozenset(), matched="value")
+    executor = ProductExecutor({"digits": _record((), (), matched_ctor, 3)})
+    value = executor.matched_value("digits", "123")
+    assert value == Completed(_Rec("123"))
+    assert value == executor.splice(_leaf("digits", IrLiteral("12"), IrLiteral("3")))
+    assert value == executor.splice(_leaf("digits", IrLiteral("123")))
+
+
+def test_a_rule_whose_value_is_not_its_text_has_no_matched_value() -> None:
+    """A capturing rule, a pass-through and a rule with no routine need their
+    derivation."""
+    capturing = Construction(_Rec, ("value",), frozenset())
+    executor = ProductExecutor(
+        {
+            "captures": _record((), (), capturing, 1),
+            "passes": RuleRoutine(0, (), 1, 0, None),
+        }
+    )
+    for name in ("captures", "passes", "unknown"):
+        assert executor.matched_value(name, "1") is None
+
+
 # ── ambiguity replay: a seeded result is never rebuilt ───────────────────
 
 
