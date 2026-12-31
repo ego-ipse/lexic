@@ -405,6 +405,19 @@ def test_an_iteration_past_a_rule_that_reads_text_is_ranked() -> None:
     assert _relation(LOOP_OF_CLASSES, ";;;ac") == "EQUAL"
 
 
+def test_readings_of_one_way_to_different_ends_are_ranked() -> None:
+    """Resumed stops of ``x`` end the first ``p`` at 1 and at 2, each the short
+    way of the same choice. Told apart by their ways alone, the two readings
+    were compared where neither had a common split, and the parse declined."""
+    grammar = """root ::= p* y?
+p ::= x y | x
+x ::= [b;]+ | "c" "c"
+y ::= "a"+
+z ::= [ab]*
+"""
+    assert _relation(grammar, "bbb;ab") == "EQUAL"
+
+
 def test_an_undecidable_question_in_a_stops_run_is_no_death() -> None:
     """The right stop's own run asks what only the gated engine can answer, and
     the parse declines with that question. Counted as the stop's death, the

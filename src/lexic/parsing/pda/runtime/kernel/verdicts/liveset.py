@@ -345,7 +345,7 @@ class LiveSet[Carry](Sides[Carry]):
                 " cannot be ranked; the gated engine decides",
                 self.pos,
             )
-        if stop.path[at] > take.path[at]:
+        if (stop.path[at], stop.forks[at]) > (take.path[at], take.forks[at]):
             stop, take = take, stop
         level = stop.levels[at]
         saved_stack, saved_pos = self.stack, self.pos
@@ -488,9 +488,12 @@ def _chain_values(frame: Frame[Any], base: Frame[Any] | None) -> tuple[Any, ...]
 
 
 def _parted(one: Strand, other: Strand) -> int:
-    """The split where two readings parted: the first their paths differ at."""
-    for at, (mine, theirs) in enumerate(zip(one.path, other.path)):
-        if mine != theirs:
+    """The split where two readings parted: the first where they went another
+    way, or one way to another end. A resumed stop asks its boundary again with
+    ends of its own, where the same way ends elsewhere."""
+    mine, theirs = one.forks, other.forks
+    for at, (way, other_way) in enumerate(zip(one.path, other.path)):
+        if way != other_way or mine[at] != theirs[at]:
             return at
     return min(len(one.path), len(other.path)) - 1
 
@@ -503,15 +506,19 @@ def ranked_level(one: Strand, other: Strand, first: int) -> int:
     something else (:func:`_rolled_back`) — left them in one state, so its
     choice decided nothing and the next split they part at is ranked instead.
     That split must be the same one on both: taken in one control state at one
-    position, as every split between the two must be.
+    position, as every split between the two must be — and as ``first`` must be
+    where the readings went one way there, each its own asking of the boundary.
     """
     for at in range(first, min(len(one.path), len(other.path))):
         mine, theirs = one.levels[at], other.levels[at]
-        if at > first and control_signature(mine.stack, mine.pos) != control_signature(
-            theirs.stack, theirs.pos
-        ):
+        one_way = one.path[at] == other.path[at]
+        if (at > first or one_way) and control_signature(
+            mine.stack, mine.pos
+        ) != control_signature(theirs.stack, theirs.pos):
             return -1
-        if one.path[at] != other.path[at] and not _rolled_back(one, other, at):
+        if one_way and one.forks[at] == other.forks[at]:
+            continue
+        if not _rolled_back(one, other, at):
             return at
     return -1
 

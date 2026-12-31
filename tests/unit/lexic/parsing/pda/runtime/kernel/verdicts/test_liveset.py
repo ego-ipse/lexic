@@ -529,6 +529,32 @@ def test_a_split_both_readings_rolled_back_is_passed_over(
     assert seen == asked
 
 
+@pytest.mark.parametrize(
+    ("there", "asked"), [(0, [0]), (4, None)], ids=["same-split", "other-split"]
+)
+def test_one_way_to_different_ends_parts_the_readings(
+    monkeypatch, there: int, asked: list[int] | None
+) -> None:
+    """A resumed stop asks its boundary again: both readings went way 0 there,
+    one to end 1 and one to end 2. They parted there, not at the later split
+    their ways differ at, and the longer end is the take whichever comes first.
+    Where the two boundaries are not one split, nothing can rank them."""
+    kern = live_kernel()
+    seen = _ranking(monkeypatch, TAKE)
+    later = Level([], 3, {})
+    short = _done((0, 1), ["x", "y"], _ROOT, later)._replace(forks=((0, 1), (0, 5)))
+    long = _done((0, 0), ["xy"], Level([], there, {}), later)._replace(
+        forks=((0, 2), (0, 4))
+    )
+    if asked is None:
+        with pytest.raises(ProbeFork, match="cannot be ranked"):
+            _met(kern, short, long)
+        return
+    assert _met(kern, short, long) is long
+    assert _met(kern, long, short) is long
+    assert seen == asked * 2
+
+
 def test_a_rolled_back_split_is_passed_over_on_a_real_document(monkeypatch) -> None:
     """``root ::= a | b``: the set's boundary sits in entry ``a``, which fails
     at ``.`` on every reading and is replaced by ``b``, where the readings

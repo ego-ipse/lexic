@@ -963,7 +963,12 @@ stood. Three rules settle the set:
   had won, and the attempt lost an arm Earley derives (a fuzz grammar's
   `babb`). Different values are ranked at the split where they parted, on ledgers kept
   through every split since (`Level`): the composite of the frames frozen as
-  they completed and the reading's own. A split whose frames both readings
+  they completed and the reading's own. Two readings part where they went
+  different ways, or one way to different ends (`_parted`): a resumed stop asks
+  its boundary again with ends of its own, so way 0 ends at 1 for one reading
+  and at 2 for another. Told apart by their ways alone, the two were compared
+  at later splits that stood at different places, and the set declined
+  (`bbb;ab` under `p ::= x y | x`, `x ::= [b;]+ | "c" "c"`). A split whose frames both readings
   rolled back (equal completions below, unreadable on both from one depth up)
   decided nothing, and the next split they part at is ranked, if it is the same
   split on both (one position, one control state). A tie forks by name;

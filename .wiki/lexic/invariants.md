@@ -134,7 +134,8 @@ at the bottom owns its root.
 A meeting ranks the readings at the split where they parted, on ledgers kept
 from that split through every split since (`Level.done` freezes each frame as
 it completes); a split whose frames both rolled back is passed over for the
-next one both took.
+next one both took. They parted at the first split they took different ways, or
+one way to different ends.
 
 ## Sub-run depth costs no Python frame past the in-place depth, and changes no answer
 

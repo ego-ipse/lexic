@@ -1,5 +1,11 @@
 # Log
 
+## Two readings part where their ends differ too (2026-12-31)
+
+`decisions.md`'s live-set entry and `invariants.md`: readings that went one way
+at a boundary to different ends parted there. A resumed stop asks its boundary
+again, and the same way then ends elsewhere.
+
 ## A many-production root is compared at its own end (2026-12-17)
 
 `decisions.md` gains the entry: `_sibling_roots` reads the start symbol's
