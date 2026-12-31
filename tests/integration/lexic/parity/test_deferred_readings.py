@@ -291,6 +291,19 @@ def test_a_stop_resumed_beside_its_siblings_is_earleys(grammar: str, text: str) 
     assert _relation(grammar, text) == "EQUAL"
 
 
+def test_a_set_that_ranks_still_tries_every_arms_stops() -> None:
+    """Two arms of ``q`` read ``baa``: the text is ambiguous, and the parse
+    declines. A set run once without ledgers and
+    again with them had lost the arms' stops by its second run, and gave a
+    model."""
+    grammar = """root ::= q*
+q ::= "a" | [ab]+ | r s
+r ::= "b"
+s ::= [a;]+
+"""
+    assert _relation(grammar, "baaba;") == "DECLINED_REFUSED"
+
+
 @pytest.mark.parametrize(
     ("grammar", "text"),
     [
@@ -436,6 +449,18 @@ s ::= "b"
                 strict=True, reason="an arm choice inside a reading is left undecided"
             ),
             id="arm-choice",
+        ),
+        pytest.param(
+            """root ::= (q ";"?)+
+q ::= s+ ";" | "b"+ | [ab]+
+r ::= [ab]
+s ::= [ab]+
+""",
+            "ba;;",
+            marks=pytest.mark.xfail(
+                strict=True, reason="an arm choice of three ends is left undecided"
+            ),
+            id="three-ends",
         ),
     ],
 )

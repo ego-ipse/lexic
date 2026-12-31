@@ -120,24 +120,20 @@ def _admitting(text: str) -> FlatArm:
     [(REST_ADMITS, False, True), (REST_ADMITS, True, False), (REST_DEAD, False, False)],
     ids=["both-viable", "stop-refuted", "stop-dead-by-class"],
 )
-@pytest.mark.parametrize("recording", [False, True], ids=["unrecorded", "recording"])
 def test_a_boundary_inside_a_reading_splits_rather_than_guessing(
-    monkeypatch, rest: int, dead: bool, split: bool, recording: bool
+    monkeypatch, rest: int, dead: bool, split: bool
 ) -> None:
     """Inside a reading a both-viable boundary decides nothing: the reading
-    splits into its two ways, built where it stands, the stop first, each
-    keeping a ledger exactly where the reading keeps one. Where stopping is
-    dead — by class, or refuted against the text — taking is forced, and no
-    split is needed."""
+    splits into its two ways, built where it stands, the stop first. Where
+    stopping is dead — by class, or refuted against the text — taking is
+    forced, and no split is needed."""
     kern = live_kernel()
     monkeypatch.setattr(admission.KernelCaches, "probing", 1)
     monkeypatch.setattr(Verdicts, "_beyond_class", lambda *_a: rest)
-    monkeypatch.setattr(Verdicts, "_recording", lambda _self: recording)
     monkeypatch.setattr(verdicts, "stop_side_dead", lambda *_a: dead)
     built: list[tuple[int, int] | None] = []
 
-    def side(_self, _arm, _i, pos, taken, record):
-        assert record is recording
+    def side(_self, _arm, _i, pos, taken):
         built.append(None if taken is None else (pos, taken[0]))
         return completed_side(pos if taken is None else taken[0], [])
 
@@ -157,11 +153,11 @@ def test_a_boundary_inside_a_reading_splits_rather_than_guessing(
 def test_a_pick_its_set_cannot_decide_is_left_to_the_caller(monkeypatch) -> None:
     """Several ways one item can end, as a set: the one it keeps, and
     ``None`` where it forks — the caller hands the item to whoever answers."""
-    picks: list[tuple[int, list[object]]] = [(1, ["a"]), (2, ["b"])]
+    picks: list[tuple[int, list[str]]] = [(1, ["a"]), (2, ["b"])]
     kept_pick = vars(Verdicts)["_kept_pick"]
     kern = live_kernel()
 
-    def side_of(end: int, values: list[object], _record: bool) -> Side:
+    def side_of(end: int, values: list[str]) -> Side:
         """A pick's way, as a completed side."""
         return completed_side(end, values)
 
@@ -356,7 +352,7 @@ def test_frames_drained_apart_rank_by_the_forks_step_where_one_is_recorded(
 
 def _in_a_loop() -> Frame:
     """A parent frame descending into an unbounded loop it has counted."""
-    frame: Frame[object] = Frame(
+    frame: Frame[str] = Frame(
         flat_arm(1, kinds=(OP_REF,), los=(0,), his=(-1,), gate_kinds=(0,)),
         [],
         flat_clone(),
@@ -645,20 +641,19 @@ def test_a_terminal_boundary_splits_in_a_reading_and_in_a_span_check(
 
 
 class _Splitting(PdaKernel):
-    """A kernel driving a reading that keeps a ledger or not, inside a span
-    check or not, whose sides are noted rather than built."""
+    """A kernel driving a reading, inside a span check or not, whose sides are
+    noted rather than built."""
 
-    __slots__ = ("records",)
+    __slots__ = ("stops",)
 
-    def __init__(self, recording: bool, checking: bool) -> None:
+    def __init__(self, checking: bool) -> None:
         """A kernel over json.gbnf on ``abbab;``, standing in one reading."""
         compiled, pda = compiled_and_pda(GROUND_TRUTH / "json.gbnf")
         super().__init__(pda, "abbab;", compiled.executor)
-        ledger = [PENDING] if recording else None
-        self._caches.side = ([], 0, None, [], [], ledger, [], ())
+        self._caches.side = ([], 0, None, [], [], [PENDING], [], ())
         self._caches.probing = 1
         self._caches.scope.cut = checking
-        self.records: list[bool] = []
+        self.stops: list[int] = []
 
     def split_at(self, arm: FlatArm, both: AttemptBoundary) -> int:
         """The boundary ``both`` of item 0 begun at 0."""
@@ -669,21 +664,17 @@ class _Splitting(PdaKernel):
         del arm, i, pos
         return False
 
-    def _side(self, arm, i, pos, taken, record=False):
-        """Note whether the side would keep a ledger."""
+    def _side(self, arm, i, pos, taken):
+        """Note where the side stops."""
         del arm, i, taken
-        self.records.append(record)
-        return ([], pos, None, [], [], [] if record else None, [], ())
+        self.stops.append(pos)
+        return ([], pos, None, [], [], [], [], ())
 
 
 @pytest.mark.parametrize("checking", [False, True], ids=["reading", "span-check"])
-@pytest.mark.parametrize("recording", [False, True], ids=["unrecorded", "recorded"])
-def test_a_split_terminal_boundarys_sides_record_as_their_reading_does(
-    recording: bool, checking: bool
-) -> None:
-    """``[ab]*`` from 0 over ``abbab;`` splits at 1 into four sides. They keep
-    a ledger exactly when the reading does — inside a span check too, where a
-    ledger-less side in a recording set would leave a meeting unrankable."""
+def test_a_terminal_boundary_splits_into_every_end_it_can_take(checking: bool) -> None:
+    """``[ab]*`` from 0 over ``abbab;`` splits at 1 into four sides: a stop
+    before each ``b`` and the greedy end, inside a span check too."""
     arm = flat_arm(
         1,
         kinds=(OP_CC,),
@@ -693,10 +684,10 @@ def test_a_split_terminal_boundarys_sides_record_as_their_reading_does(
         gate_kinds=(GATE_ATTEMPT,),
         gate_data=(((frozenset("ab"), False), (frozenset("b"), False)),),
     )
-    kern = _Splitting(recording, checking)
+    kern = _Splitting(checking)
     with pytest.raises(Split):
         kern.split_at(arm, AttemptBoundary("both viable", 1))
-    assert kern.records == [recording] * 4
+    assert kern.stops == [1, 2, 4, 5]
 
 
 # ── an island end that refuses is a reading with no value of its own ──────
@@ -710,7 +701,7 @@ def _refusing_ends() -> tuple[IslandEnds, IslandRefusal]:
     return IslandEnds("isle", 0, ends, {2: refusal}), refusal
 
 
-def _completed_way(end: int, values: list[object], _record: bool = False) -> Side:
+def _completed_way(end: int, values: list[str]) -> Side:
     """A pick's way, as a completed side."""
     return completed_side(end, values)
 
@@ -755,7 +746,7 @@ def test_keeping_a_valueless_end_beside_a_refused_one_hands_the_ends_up(
 
 @pytest.mark.parametrize(("kept", "end"), [(0, (1, ["a"])), (2, (3, ["abc"]))])
 def test_keeping_a_decoded_end_beside_a_refused_one_returns_it(
-    monkeypatch, kept: int, end: tuple[int, list[object]]
+    monkeypatch, kept: int, end: tuple[int, list[str]]
 ) -> None:
     """A refused end the decider does not keep decides nothing: the kept
     decoded end is the answer, its value spliced."""
@@ -773,11 +764,11 @@ def test_an_unkept_refused_end_lets_the_kept_value_splice(monkeypatch) -> None:
     monkeypatch.setattr(
         Verdicts,
         "_extent_side",
-        lambda _self, _k, end, values, _rec=False: _completed_way(end, values),
+        lambda _self, _k, end, values: _completed_way(end, values),
     )
     monkeypatch.setattr(Verdicts, "_decide", lambda *_a: 2)
     two, _refusal = _refusing_ends()
-    sink: list[object] = []
+    sink: list[str] = []
     start = kern.pos
     vars(Verdicts)["_extent"](kern, two, 0, sink)
     assert sink == ["abc"]
@@ -791,12 +782,12 @@ def _probing_kernel(monkeypatch) -> PdaKernel:
     monkeypatch.setattr(
         Verdicts,
         "_extent_side",
-        lambda _self, _k, end, values, _rec: _completed_way(end, values),
+        lambda _self, _k, end, values: _completed_way(end, values),
     )
     monkeypatch.setattr(
         Verdicts,
         "_iteration_side",
-        lambda _self, _boundary, end, values, _rec: _completed_way(end, values),
+        lambda _self, _boundary, end, values: _completed_way(end, values),
     )
     monkeypatch.setattr(Verdicts, "_stop_dead", lambda *_a: True)
     return kern

@@ -128,7 +128,7 @@ def _stubbed(monkeypatch, dies: list[Side]) -> list[tuple[int, int]]:
 
 def _decide(kern: PdaKernel, *roots: Side, ahead_first: bool = False) -> int | None:
     """``_decide`` over ``roots`` on ``kern``."""
-    builders = [lambda _record, r=r: r for r in roots]
+    builders = [lambda r=r: r for r in roots]
     return vars(LiveSet)["_decide"](kern, builders, ahead_first)
 
 
@@ -386,19 +386,25 @@ REOPENING = (
     ],
     ids=["one-set", "every-set"],
 )
-def test_a_set_keeps_ledgers_only_once_a_meeting_needs_a_rank(
+def test_a_set_that_ranks_runs_once(
     monkeypatch, source: str | None, key: str, text: str, ranked: int
 ) -> None:
-    """A set runs first keeping no ledgers. The first meeting that needs a
-    rank finds none, and its set starts over keeping them; every later set of
-    the parse keeps them from the start, so that restart happens once a parse
-    however many sets rank."""
+    """Every side keeps its ledger from the start, so the first meeting that
+    needs a rank has it: no boundary's set runs twice, however many rank."""
+    settle, runs = vars(LiveSet)["_settled"], []
+
+    def counting_settle(self, *args):
+        """`_settled`, noting the boundary."""
+        runs.append(self.pos)
+        return settle(self, *args)
+
+    monkeypatch.setattr(LiveSet, "_settled", counting_settle)
     compiled = (
         _vyx().compiled if source is None else parity_helpers.built(source, key)[0]
     )
     tally = meeting_tally(compiled, text, monkeypatch)
-    assert tally["unrecorded"] == 1, tally
     assert tally["ranked"] >= ranked, tally
+    assert len(runs) == len(set(runs)), runs
 
 
 @pytest.mark.parametrize(("verdict", "took"), [(STOP_FORCED, 0), (TAKE, 1)])

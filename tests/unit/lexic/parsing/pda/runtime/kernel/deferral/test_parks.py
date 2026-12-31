@@ -268,9 +268,7 @@ def test_a_park_key_is_read_once_off_the_snapshot() -> None:
         False,
     )
     assert park_key(park) is key
-    sided = park._replace(
-        memo=ParkMemo(SideContext([], None, (), None, [], (), (), ()))
-    )
+    sided = park._replace(memo=ParkMemo(SideContext([], [], (), None, [], (), (), ())))
     assert park_key(sided)[4] is True
 
 
@@ -362,7 +360,7 @@ def test_the_drained_prefix_steps_an_iteration_owner_by_its_count() -> None:
 
 def test_a_memo_forked_for_a_lane_shares_what_was_read_but_not_its_stops() -> None:
     """The key and prefix are the park's; the candidates are the lane's own."""
-    side = SideContext([], None, (), None, [], (1,), (), ())
+    side = SideContext([], [], (), None, [], (1,), (), ())
     memo = ParkMemo(side)
     key: ParkKey = (3, (0, ()), (), (), True)
     prefix: DrainedPrefix = ((0, ()), (), (), ())
@@ -609,14 +607,11 @@ def test_a_resumed_iteration_ends_at_its_stop_on_the_ledger() -> None:
     assert ctx.ledger == [PENDING, 8]
 
 
-def test_an_items_take_and_a_side_without_a_ledger_roll_nothing_back() -> None:
-    """An item's span pushed no frame of its own; with no ledger nothing ranks
-    the reading."""
+def test_an_items_take_rolls_nothing_back() -> None:
+    """An item's span pushed no frame of its own."""
     stack = _stack()[0]
     kept = SideContext([], [PENDING, 8], (), None, stack, (1,), ((),), ())
     assert rolled_back(kept, _park(stack, depth=0), 6) is kept
-    bare = kept._replace(ledger=None)
-    assert rolled_back(bare, _park(stack, depth=0, iteration=True), 6) is bare
 
 
 def test_a_cut_is_left_to_the_readings_it_revived_and_no_other() -> None:

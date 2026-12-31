@@ -991,9 +991,12 @@ behind and the set grows elsewhere, so it is the bound's last resort.
 boundaries, three sets a parse), where the first build cost the decision path
 +117 µs a parse over the lockstep and now costs 10–25 µs less:
 
-- **ledgers on demand** — a set runs keeping none; the first meeting that
-  needs a rank restarts it keeping them (`Unrecorded`), and later sets of the
-  parse keep them from the start (`RunScope.ranks`);
+- **one run a set** — every side keeps its ledger from its fork. A set that ran
+  without them and started over at the first rank did its work twice, and its
+  second run was not the first one's: an arm choice nested in the first had
+  cleared the outer choice's parks (`owned.arm_parks`), so the arms' stops went
+  untried and an ambiguous text could answer (`baaba;` over `q ::= "a" | [ab]+
+  | r s`);
 - **the plan** — a decided set's survivors are the live parse's own
   continuation, so the splits they all came through the same way are the next
   boundaries the live drive meets, already answered (`planned`, keyed by the
@@ -1920,13 +1923,6 @@ killed by a reading the decider does not share.
 > **Superseded in part** by the live set: every reading keeps its ledger from
 > the split that made it, and a rank reads the readings at hand — the
 > re-drive and the retry described below are gone.
-
-**Ledgers are paid only by a rank.** A side keeps no ledger while it drives; a
-verdict that ranks builds both sides again keeping ledgers and drives them to
-where they stood, which reproduces them because a side's drive is a function of
-where it starts and where it stops. The common side drives with no floors to
-settle and nothing to record. Measured cost on the verdict path: +0.37 ns per
-character, median over the corpus rows; whole parses within the A/A noise band.
 
 Completed sides the rank cannot read, or reached through a guess inside a
 side, fork under every decider; no take is kept for them. The guess is settled

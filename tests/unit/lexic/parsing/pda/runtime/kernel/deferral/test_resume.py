@@ -203,19 +203,22 @@ def test_the_deferring_kernel_drives_fewer_sub_runs_in_place() -> None:
     assert 0 < kern.in_place < in_place_depth()
 
 
-def _context(ledger: list[int] | None, copies: list[Frame[Any]]) -> SideContext:
+def _context(ledger: list[int], copies: list[Frame[str]]) -> SideContext[str]:
     """A side context keeping ``ledger`` over rank ``copies``."""
     return SideContext([], ledger, (), None, copies, (), (), ())
 
 
-def _frames(count: int) -> list[Frame[Any]]:
+def _frames(count: int) -> list[Frame[str]]:
     """``count`` distinct frames."""
     return [Frame(flat_arm(1), [], flat_clone(), 0) for _ in range(count)]
 
 
-def test_a_side_keeping_no_ledger_resumes_keeping_none() -> None:
-    """Nothing will rank it: no ledger, no rank copies."""
-    assert ranked_lanes(_context(None, _frames(2)), _frames(3)) == (None, [])
+def test_a_side_of_no_reading_resumes_with_every_frame_pending() -> None:
+    """Its context holds no ledger yet: every resumed frame is open."""
+    forked = _frames(3)
+    ledger, copies = ranked_lanes(_context([], []), forked)
+    assert ledger == [PENDING] * 3
+    assert list(copies) == forked
 
 
 def test_a_readings_frames_past_the_parks_are_unseen() -> None:

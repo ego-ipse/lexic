@@ -362,10 +362,7 @@ class Attempting[Carry](Verdicts[Carry]):
             ordered = [(end - pos, picks[end]) for end in sorted(picks)]
             if self._caches.probing:
                 raise self._split(
-                    [
-                        self._extent_side(k, end, values, self._recording())
-                        for end, values in ordered
-                    ],
+                    [self._extent_side(k, end, values) for end, values in ordered],
                     pos,
                 )
             kept = self._kept_pick(ordered, partial(self._extent_side, k))

@@ -56,7 +56,7 @@ from lexic.parsing.pda.runtime.kernel.deferral.resume import (
 )
 from lexic.parsing.pda.runtime.kernel.driver import PdaKernel
 from lexic.parsing.pda.runtime.kernel.verdicts.floors import UNSEEN, next_stop, reopen
-from lexic.parsing.pda.runtime.kernel.verdicts.liveset import Level, Split, Strand
+from lexic.parsing.pda.runtime.kernel.verdicts.liveset import Split, Strand
 
 __all__ = ["Deferring", "DeferringKernel", "DeferringNestingKernel"]
 
@@ -482,11 +482,9 @@ class Deferring[Carry](Resuming[Carry]):
         owned.kept = kept[1]
         return kept
 
-    def _extent_side(
-        self, k: int, end: int, values: list[Carry], record: bool = False
-    ) -> Side:
+    def _extent_side(self, k: int, end: int, values: list[Carry]) -> Side:
         """An arm's side, seeded with the arm's parks while arms are ranked."""
-        side = super()._extent_side(k, end, values, record)
+        side = super()._extent_side(k, end, values)
         arm_parks = self._deferral.owned.arm_parks
         seeds = arm_parks.get(id(values)) if arm_parks else None
         if seeds:
@@ -499,11 +497,10 @@ class Deferring[Carry](Resuming[Carry]):
         i: int,
         pos: int,
         taken: tuple[int, list[Carry]] | None,
-        record: bool = False,
     ) -> Side:
         """A loop boundary's side; the TAKE side carries the parks the taken
         iteration's sub-run made, tested only where a park exists."""
-        side = super()._side(arm, i, pos, taken, record)
+        side = super()._side(arm, i, pos, taken)
         parks = self._deferral.parks
         if taken is not None and parks:
             seeds = [p for p in parks if self._owned_by(p, taken[1])]
@@ -578,7 +575,7 @@ class Deferring[Carry](Resuming[Carry]):
     ) -> list[Strand]:
         """The readings a dead reading's lane revives: one, a split's
         children, or none. ``reading`` is the one the lane belonged to: a
-        live-drive park revived here takes its path, levels and ledger shape."""
+        live-drive park revived here takes its path and levels."""
         state = self._deferral.set
         saved, self._deferral.parks = self._deferral.parks, lane
         was, state.reading = state.reading, reading
@@ -622,19 +619,12 @@ class Deferring[Carry](Resuming[Carry]):
                 lineages.waiting.remove(lineage)
         return flat
 
-    def _settled(
-        self,
-        roots: Sequence[Callable[[bool], Side]],
-        ahead_first: bool,
-        level: Level,
-        record: bool,
-    ) -> int:
-        """Lineages belong to one set attempt: a recording retry rebuilds its
-        sides from the roots."""
+    def _settled(self, roots: Sequence[Callable[[], Side]], ahead_first: bool) -> int:
+        """The set, its lineages its own."""
         state = self._deferral.set
         saved, state.lineages = state.lineages, Lineages()
         try:
-            return super()._settled(roots, ahead_first, level, record)
+            return super()._settled(roots, ahead_first)
         finally:
             state.lineages = saved
 

@@ -109,8 +109,8 @@ class Verdicts[Carry](LiveSet[Carry]):
                 return True  # stopping is dead: taking is forced
             raise self._split(
                 [
-                    self._side(arm, i, pos, None, self._recording()),
-                    self._side(arm, i, pos, got, self._recording()),
+                    self._side(arm, i, pos, None),
+                    self._side(arm, i, pos, got),
                 ],
                 pos,
             )
@@ -139,8 +139,7 @@ class Verdicts[Carry](LiveSet[Carry]):
         live = [end for end in ends[:-1] if not self._stop_dead(arm, i, end)]
         if not live:
             return ends[-1]
-        record = self._recording()
-        sides = [self._side(arm, i, end, None, record) for end in (*live, ends[-1])]
+        sides = [self._side(arm, i, end, None) for end in (*live, ends[-1])]
         raise self._split(sides, both.pos)
 
     def _stop_dead(self, arm: FlatArm, i: int, pos: int) -> bool:
@@ -220,7 +219,7 @@ class Verdicts[Carry](LiveSet[Carry]):
         return STOP_FORCED if kept == 0 else TAKE
 
     def _rank(self, stop: Side, take: Side) -> int:
-        """Two sides keeping ledgers, ranked as the gated engine ranks them:
+        """Two sides, ranked by their ledgers as the gated engine ranks them:
         the shallowest frame whose carving differs, at its first differing step.
 
         Frames the fork copied that completed at one position on both sides
@@ -414,10 +413,7 @@ class Verdicts[Carry](LiveSet[Carry]):
             if two.refused:  # a refused end is no child: no value to rank
                 raise two
             raise self._split(
-                [
-                    self._extent_side(k, end, values, self._recording())
-                    for end, values in self._picks(two)
-                ],
+                [self._extent_side(k, end, values) for end, values in self._picks(two)],
                 self.pos,
             )
         end, values = self._kept_end(two, partial(self._extent_side, k))
@@ -445,14 +441,13 @@ class Verdicts[Carry](LiveSet[Carry]):
         if self._caches.probing:  # inside a set: the reading splits
             if two.refused:  # a refused end is no child: no value to rank
                 raise two
-            record = self._recording()
             ends = [
-                self._iteration_side((arm, i, pos), end, values, record)
+                self._iteration_side((arm, i, pos), end, values)
                 for end, values in self._picks(two)
             ]
             if self._stop_dead(arm, i, pos):
                 raise self._split(ends, pos)
-            raise self._split([self._side(arm, i, pos, None, record), *ends], pos)
+            raise self._split([self._side(arm, i, pos, None), *ends], pos)
         end, values = self._kept_end(two, partial(self._iteration_side, (arm, i, pos)))
         return pos + end, values
 

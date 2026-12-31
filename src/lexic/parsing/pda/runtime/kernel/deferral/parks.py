@@ -132,17 +132,17 @@ class SideContext[Carry](NamedTuple):
     resume inside the live set builds a side of the same set.
 
     :ivar floors: The side's floors then, copied.
-    :ivar ledger: Its ledger then, copied, or ``None``.
+    :ivar ledger: Its ledger then, copied.
     :ivar step: The side's fork step (``Side[7]``).
     :ivar root: Its root output.
-    :ivar copies: Its rank copies then (``Side[6]``), as the ledger's.
+    :ivar copies: Its rank copies then (``Side[6]``).
     :ivar path: The reading's path through the set's splits.
     :ivar forks: The reading's fork steps.
     :ivar levels: The reading's levels.
     """
 
     floors: list[Floor]
-    ledger: list[int] | None
+    ledger: list[int]
     step: Step
     root: list[Carry] | None
     copies: Sequence[Frame[Carry]]
@@ -278,10 +278,10 @@ def side_context[Carry](
         return None
     return SideContext(
         list(side[4]),
-        None if side[5] is None else list(side[5]),
+        list(side[5]),
         side[7],
         side[3],
-        side[6] if side[5] is None else list(side[6]),
+        list(side[6]),
         reading.path if reading is not None else (),
         reading.forks if reading is not None else (),
         reading.levels if reading is not None else (),
@@ -294,7 +294,7 @@ def rolled_back[Carry](
     """The reading of ``ctx`` with ``park``'s iteration ending at ``cut``: the
     iteration's own frame completed there, and not at the dropped take's end,
     on the ledger. The splits the reading came through keep what they froze."""
-    if ctx.ledger is None or not park.iteration:
+    if not park.iteration:
         return ctx
     child = park.depth + 1
     ledger = list(ctx.ledger)

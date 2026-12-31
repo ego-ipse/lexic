@@ -86,16 +86,16 @@ type Side = tuple[
     "RouteLane | None",
     list[Any],
     list[Floor],
-    list[int] | None,
+    list[int],
     list[Frame],
     tuple[int, int] | tuple[()],
 ]
 """One resumable boundary side: its forked stack, its position, its route lane,
 its root output, the attempt sub-runs it is still inside, its ledger — where
 each frame the fork copied completed, by depth — and the copies themselves,
-which keep where their items end, both kept only by a side built to record
-them; and the fork's own step when it is no loop boundary's (the top frame's
-item it stands in, and where that ends; empty at a loop boundary).
+which keep where their items end; and the fork's own step when it is no loop
+boundary's (the top frame's item it stands in, and where that ends; empty at a
+loop boundary).
 
 A UNIFORM shape. The lane slot is ``None`` for every program without route
 continuations rather than the tuple changing arity by product, so the
@@ -179,8 +179,6 @@ class RunScope:
         whose root may end anywhere in the island's window.
     :ivar cut: Whether the run reads a truncated text, whose end is not the
         document's.
-    :ivar ranks: Whether a live set of this run has needed a rank, so later
-        sets keep ledgers from the start.
     :ivar answers: The answers a decided live set left for the boundaries the
         live drive meets next, last first, each with the boundary it answers
         (:func:`~...verdicts.liveset.planned`).
@@ -195,7 +193,7 @@ class RunScope:
         clears it.
     """
 
-    __slots__ = ("answers", "bound", "catching", "cut", "delegate", "nested", "ranks")
+    __slots__ = ("answers", "bound", "catching", "cut", "delegate", "nested")
 
     answers: list[tuple[tuple[Any, ...], int]]
     bound: int
@@ -203,7 +201,6 @@ class RunScope:
     cut: bool
     delegate: bool
     nested: int
-    ranks: bool
 
     def __init__(self, delegate: bool = False) -> None:
         """A run over the whole text, its sets knowing nothing yet."""
@@ -213,7 +210,6 @@ class RunScope:
         self.cut = False
         self.delegate = delegate
         self.nested = 0
-        self.ranks = False
 
     def whole(self) -> bool:
         """Whether the text is the whole document and the stack's root its

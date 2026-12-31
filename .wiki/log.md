@@ -3101,3 +3101,8 @@ only where it keeps that end, with both witnesses.
 side before the re-run, ledger and rank copies go together, and `Lineages`
 says which readings live on as another and which cut a reading came through; a
 resumed iteration ends at its stop. The limits are listed there.
+
+## Every side of a live set keeps its ledger (2026-12-31)
+
+`decisions.md`: a set runs once. The run without ledgers and its restart are
+gone, and so is what the restart lost, the parks of an arm choice.

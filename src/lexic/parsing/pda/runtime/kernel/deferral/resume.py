@@ -123,11 +123,9 @@ type Accept = Callable[[int], bool] | None
 
 def ranked_lanes[Carry](
     ctx: SideContext[Carry], forked: list[Frame[Carry]]
-) -> tuple[list[int] | None, list[Frame[Carry]]]:
+) -> tuple[list[int], list[Frame[Carry]]]:
     """A resumed side's ledger and rank copies from the context it resumes
     into: the context's own, every frame pushed since the set fork pending."""
-    if ctx.ledger is None:
-        return None, []
     ledger, old = list(ctx.ledger), ctx.copies
     rank_copies = [forked[d] if d < len(forked) else old[d] for d in range(len(ledger))]
     if len(forked) > len(ledger):  # pushed since the set fork: pending
@@ -382,7 +380,7 @@ class Resuming[Carry](PdaKernel[Carry]):
         if scope == SIDE:
             return self._resume_side(park, cut, limit)
         ctx = park.memo.side
-        forked = copies(park, ctx is not None and ctx.ledger is not None, {})
+        forked = copies(park, ctx is not None, {})
         self._install(park, forked, scope, floor)
         try:
             ok = self._rerun_bounded(park, cut, forked)
@@ -409,9 +407,9 @@ class Resuming[Carry](PdaKernel[Carry]):
         """The park taken at ``cut`` inside the live set: a side of the set,
         built whole before its owner is re-run and the side being driven while
         it is, so a split inside the re-run forks THIS side — its floors, and
-        a ledger where it keeps one."""
+        its ledger."""
         ctx = rolled_back(self._side_context(park), park, cut)
-        forked = copies(park, ctx.ledger is not None, {})
+        forked = copies(park, True, {})
         saved = (self.stack, self.pos, self._routes)
         self._install(park, forked, SIDE, 0)
         side = self._reopened_side(ctx, park, forked)
@@ -536,13 +534,11 @@ class Resuming[Carry](PdaKernel[Carry]):
             return ctx
         reading = self._deferral.set.reading
         if reading is None:
-            ctx = SideContext([], None, (), None, (), (), (), ())
+            ctx = SideContext([], [], (), None, (), (), (), ())
         else:
-            ledger, frames = None, ()
-            if reading.side[5] is not None:
-                frames = max((level.stack for level in reading.levels), key=len)
-                held = len(park.snap.frames)
-                ledger = [PENDING] * held + [UNSEEN] * (len(frames) - held)
+            frames = max((level.stack for level in reading.levels), key=len)
+            held = len(park.snap.frames)
+            ledger = [PENDING] * held + [UNSEEN] * (len(frames) - held)
             ctx = SideContext(
                 [],
                 ledger,

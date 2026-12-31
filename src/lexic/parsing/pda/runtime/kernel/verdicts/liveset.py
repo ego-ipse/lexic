@@ -26,11 +26,9 @@ ends once one way is left. At a loop boundary the reading AHEAD — the one that
 took an iteration — leads one step first, so a take that dies a character
 later costs the stop nothing.
 
-What a set pays is what it needs. Ledgers, which only a rank reads, are kept
-once a meeting has needed one (:class:`Unrecorded`). And a decided set's
-survivors are the live parse's own continuation, so the splits they all came
-through the same way are the boundaries the live drive meets next, already
-answered (:func:`planned`).
+What a set found out is kept: a decided set's survivors are the live parse's own
+continuation, so the splits they all came through the same way are the
+boundaries the live drive meets next, already answered (:func:`planned`).
 
 The set is bounded, at :data:`SET_MAX` readings, :data:`SET_STEPS` steps and
 :data:`~...admission.NESTING_DEPTH` splits. Past any of them it raises a
@@ -67,7 +65,6 @@ __all__ = [
     "LiveSet",
     "Strand",
     "Split",
-    "Unrecorded",
     "built_since",
     "meeting",
     "planned",
@@ -125,11 +122,6 @@ class Split(BaseException):
         self.key = key
 
 
-class Unrecorded(Exception):
-    """Two readings met with different values, and their sides keep no
-    ledgers to rank them by: the set starts over keeping them."""
-
-
 class Level(NamedTuple):
     """One split a reading came through, and the frames of it that completed.
 
@@ -172,14 +164,8 @@ class LiveSet[Carry](Sides[Carry]):
     stack: list[Frame[Carry]]
 
     def _rank(self, stop: Side, take: Side) -> int:
-        """Provided by ``Verdicts`` — two sides keeping ledgers, ranked."""
+        """Provided by ``Verdicts`` — two sides, ranked by their ledgers."""
         raise NotImplementedError
-
-    def _recording(self) -> bool:
-        """Whether the reading being driven keeps a ledger — and so its split's
-        children must, for a rank to read them through it."""
-        side = self._caches.side
-        return side is not None and side[5] is not None
 
     def _split(self, children: list[Side], pos: int) -> Split:
         """The signal a boundary inside a reading raises, its children built.
@@ -196,53 +182,25 @@ class LiveSet[Carry](Sides[Carry]):
         key = (*control_signature(self.stack, pos), len(children))
         return Split(children, list(self.stack), pos, key)
 
-    def _decide(
-        self, roots: Sequence[Callable[[bool], Side]], ahead_first: bool
-    ) -> int:
+    def _decide(self, roots: Sequence[Callable[[], Side]], ahead_first: bool) -> int:
         """The way the boundary goes: an index into ``roots``. A way is left
         whichever die, since a step stops as soon as one is (:meth:`_driven`):
         if that one dies too, the live drive finds out.
 
-        A set runs first keeping no ledgers, which only a rank reads: a set
-        decided by deaths and agreements never pays for them. Where two
-        readings meet with different values it starts over keeping them —
-        the same set, so the same answer, now rankable — and every later set
-        of the parse keeps them from the start.
-
-        :param roots: Each way the boundary can go, as a builder of its side,
-            keeping a ledger or not.
+        :param roots: Each way the boundary can go, as a builder of its side.
         :param ahead_first: A loop boundary, whose reading ahead steps first.
         :raises ProbeFork: On a decider tie, an undecidable reading, or the bound.
         """
-        scope = self._caches.scope
-        kept = scope.answered(self.stack, self.pos, len(roots))
-        if kept >= 0:
-            return kept
+        kept = self._caches.scope.answered(self.stack, self.pos, len(roots))
+        return kept if kept >= 0 else self._settled(roots, ahead_first)
+
+    def _settled(self, roots: Sequence[Callable[[], Side]], ahead_first: bool) -> int:
+        """The set itself, from its own split; a decided set leaves the live
+        drive the choices its survivors share past it (:func:`planned`)."""
         level = Level(self.stack, self.pos, {})
-        if scope.ranks:
-            return self._settled(roots, ahead_first, level, True)
-        try:
-            return self._settled(roots, ahead_first, level, False)
-        except Unrecorded:
-            scope.ranks = True
-            return self._settled(roots, ahead_first, level, True)
-
-    def _settled(
-        self,
-        roots: Sequence[Callable[[bool], Side]],
-        ahead_first: bool,
-        level: Level,
-        record: bool,
-    ) -> int:
-        """The set itself, from its own split ``level``, its sides keeping
-        ledgers or not; a decided set leaves the live drive the choices its
-        survivors share past it (:func:`planned`).
-
-        :raises Unrecorded: When a meeting needs a rank and ``record`` is off.
-        """
         readings = [
             Strand(side, (j,), (side[7],), (level,))
-            for j, side in enumerate(build(record) for build in roots)
+            for j, side in enumerate(build() for build in roots)
         ]
         for _step in range(SET_STEPS):
             readings = self._merged(readings)
@@ -380,8 +338,6 @@ class LiveSet[Carry](Sides[Carry]):
         stop, take = (one, other) if one.path[at] < other.path[at] else (other, one)
         if _agree(stop, take):
             return take
-        if stop.side[5] is None or take.side[5] is None:
-            raise Unrecorded
         at = ranked_level(stop, take, at)
         if at < 0:
             raise ProbeFork(
@@ -563,7 +519,7 @@ def ranked_level(one: Strand, other: Strand, first: int) -> int:
 def _rolled_back(one: Strand, other: Strand, at: int) -> bool:
     """Whether both readings dropped split ``at``'s frames from one depth on:
     equal completions below it, and that depth's unreadable on both."""
-    for left, right in zip(_at(one, at)[5] or (), _at(other, at)[5] or ()):
+    for left, right in zip(_at(one, at)[5], _at(other, at)[5]):
         if left != right or left == UNSEEN:
             return left == right == UNSEEN
     return False
@@ -574,7 +530,7 @@ def _at(reading: Strand, at: int) -> Side:
     the stack that split was taken on — the completions frozen since, and the
     reading's own for the frames still open — and its own step there."""
     level = reading.levels[at]
-    ledger, copies = reading.side[5] or [], reading.side[6]
+    ledger, copies = reading.side[5], reading.side[6]
     ends: list[int] = []
     frames: list[Frame[Any]] = []
     for depth in range(len(level.stack)):
@@ -597,24 +553,21 @@ def _at(reading: Strand, at: int) -> Side:
 
 def split_children(reading: Strand, split: Split) -> list[Strand]:
     """The readings a split replaces ``reading`` with: each level it came
-    through freezing what completed before the split, and a level of its own.
-    A reading keeping no ledger freezes nothing: nothing will rank it."""
+    through freezing what completed before the split, and a level of its own."""
     ledger, copies = reading.side[5], reading.side[6]
-    levels = reading.levels
-    if ledger is not None:
-        levels = tuple(
-            level._replace(
-                done={
-                    **level.done,
-                    **{
-                        depth: (ledger[depth], copies[depth])
-                        for depth in range(len(level.stack))
-                        if depth not in level.done and ledger[depth] != PENDING
-                    },
-                }
-            )
-            for level in levels
+    levels = tuple(
+        level._replace(
+            done={
+                **level.done,
+                **{
+                    depth: (ledger[depth], copies[depth])
+                    for depth in range(len(level.stack))
+                    if depth not in level.done and ledger[depth] != PENDING
+                },
+            }
         )
+        for level in reading.levels
+    )
     levels += (Level(split.stack, split.pos, {}, split.key),)
     return [
         Strand(child, reading.path + (index,), reading.forks + (child[7],), levels)
