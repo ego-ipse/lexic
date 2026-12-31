@@ -30,6 +30,7 @@ from lexic.parsing.pda.compiler.program.opcodes import (
     OP_ISLAND,
 )
 from lexic.parsing.pda.compiler.specs import IslandPayload
+from lexic.parsing.pda.core.charsets import CharSet
 from lexic.parsing.pda.core.errors import IslandRefusal, PdaFail, ProbeFork, Suspended
 from lexic.parsing.pda.runtime.admission import Side, admitted, composes
 from lexic.parsing.pda.runtime.build import (
@@ -283,7 +284,7 @@ class Attempting[Carry](Verdicts[Carry]):
             raise
 
     def _other_ends(
-        self, got: tuple[int, list[Carry]], follow: Any
+        self, got: tuple[int, list[Carry]], follow: CharSet
     ) -> tuple[tuple[int, list[Carry]], ...]:
         """The other outcomes an entry's run could end with, best first, where
         its success ``got`` does not compose: it parses, but its own next

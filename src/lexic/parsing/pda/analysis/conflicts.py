@@ -32,6 +32,7 @@ from lexic.parsing.pda.analysis.gates.windows import (
     END,
     MORE,
     UNK,
+    FollowWindows,
     KWindowFirst,
     separable,
 )
@@ -106,7 +107,7 @@ def defer_stop_set(
         if first.overlaps(loopback):
             heads = first.subtract(first.subtract(loopback))
             analysis.taxonomy.loops.deferred[id(items[k])] = deferred_loopback(
-                analysis, scope.rule, heads
+                analysis.follows.windows(FOLLOW_LOOP_K), scope.rule, heads
             )
             notes.picks_extent(f"{note} (runs longest, deferred)", STOP_SET)
             return
@@ -118,11 +119,11 @@ def defer_stop_set(
     notes.stop_sets.append(note)
 
 
-def deferred_loopback(analysis: Any, name: str, heads: CharSet) -> Loopback:
+def deferred_loopback(follows: FollowWindows, name: str, heads: CharSet) -> Loopback:
     """The loopback a deferred loop of rule ``name`` stops at: ``heads``, read
-    through the rule's FOLLOW windows that start with one of them. A poisoned or
+    through the FOLLOW windows of ``follows`` that start with one of them. A poisoned or
     empty window admits every position a head character stands at."""
-    windows = analysis.follows.windows(FOLLOW_LOOP_K).follow.get(name, ())
+    windows = follows.follow.get(name, ())
     kept = [
         (cells, state)
         for cells, state in windows

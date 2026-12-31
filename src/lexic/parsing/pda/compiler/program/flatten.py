@@ -41,6 +41,7 @@ from lexic.parsing.pda.compiler.program.opcodes import (
     OP_GRP,
     OP_REF,
 )
+from lexic.parsing.pda.core.loopback import Loopback
 from lexic.parsing.product.abi.construction import ProductValue
 
 type BuildPlan[Carry] = tuple[tuple[int, int, int, ProductValue[Carry]], ...]
@@ -142,7 +143,7 @@ class FlatArm(IrLeaf[IrSelf, IrSelf]):
     his: tuple[int, ...]
     gate_kinds: tuple[int, ...]
     gate_data: tuple[Any, ...]
-    deferred: Any  # tuple[Loopback | None, ...] | None — the owner marks
+    deferred: tuple[Loopback | None, ...] | None  # the owner marks
 
     # Built field-by-field by ``_flatten_arm`` (via ``__new__``) — the parallel
     # arrays are too many for a positional ``__init__`` signature.
@@ -331,6 +332,21 @@ class FlatClone[Carry](IrLeaf[IrSelf, IrSelf]):
     marks_start: bool
 
 
+class Deferred(Protocol):
+    """What a program defers, as the runtime reads it: the record is
+    :class:`~lexic.parsing.pda.compiler.program.deferral.Deferral`, which
+    reads this module's clones."""
+
+    @property
+    def shared(self) -> bool:
+        """Whether every owner carries the same one."""
+        raise NotImplementedError
+
+    def positions(self, text: str) -> list[int]:
+        """Every candidate stop in ``text``, ascending."""
+        raise NotImplementedError
+
+
 class PdaProgram(IrLeaf[IrSelf, IrSelf]):
     """The flat int-coded runtime program — what :class:`PdaKernel` walks.
 
@@ -360,7 +376,7 @@ class PdaProgram(IrLeaf[IrSelf, IrSelf]):
     delegates: Any  # DelegateSource | None — the delegate_compile leaf
     grants: frozenset[str]
     nests: bool
-    deferral: Any  # Deferral | None — the deferral leaf holds the record
+    deferral: Deferred | None
 
     def __init__(
         self,
@@ -368,7 +384,7 @@ class PdaProgram(IrLeaf[IrSelf, IrSelf]):
         delegates: Any = None,
         grants: frozenset[str] = LEFTMOST_LONGEST.grants,
         nests: bool = False,
-        deferral: Any = None,
+        deferral: Deferred | None = None,
     ) -> None:
         """Bind the entry clone (or island opt-out marker), the delegate
         source, the licences the program was compiled under, whether its

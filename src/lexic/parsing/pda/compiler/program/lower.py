@@ -79,6 +79,7 @@ from lexic.parsing.pda.compiler.specs import (
     StopGate,
 )
 from lexic.parsing.pda.core.charsets import CharSet
+from lexic.parsing.pda.core.loopback import Loopback
 from lexic.parsing.pda.core.scanner import (
     Pattern,
     ScanGate,
@@ -149,7 +150,7 @@ def _flatten_arm(specs: Sequence[ItemSpec], low: Lowering) -> FlatArm:
     his: list[int] = []
     gate_kinds: list[int] = []
     gate_data: list[object] = []
-    deferred: list[object] = []
+    deferred: list[Loopback | None] = []
     for spec in specs:
         kind, payload = _flatten_item(spec, low)
         kinds.append(kind)

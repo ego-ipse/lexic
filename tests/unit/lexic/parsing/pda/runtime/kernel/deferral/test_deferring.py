@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import pytest
 
+from lexic.parsing.pda.compiler.program.deferral import Deferral
 from lexic.parsing.pda.core.errors import PdaFail
 from lexic.parsing.pda.runtime.kernel.deferral.deferring import Deferring
 from lexic.parsing.pda.runtime.kernel.deferral.parks import Park
@@ -55,7 +56,9 @@ def test_a_take_whose_span_crosses_a_candidate_is_parked() -> None:
     kern, _model = watched(compiled, product, "<ab\\n1>")
     assert [(p.pos, p.end, p.iteration) for p in kern.parks_made] == [(1, 5, False)]
     (park,) = kern.parks_made
-    assert park.loopback == product.pda.program.deferral.loopbacks[0]
+    deferral = product.pda.program.deferral
+    assert isinstance(deferral, Deferral)
+    assert park.loopback == deferral.loopbacks[0]
 
 
 def test_only_a_span_that_holds_a_candidate_is_parked() -> None:

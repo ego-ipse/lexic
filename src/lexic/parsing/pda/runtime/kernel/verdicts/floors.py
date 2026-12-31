@@ -10,7 +10,7 @@ drive settles both kinds (:meth:`Floors._drive_floors`). A host class
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Never
 
 from lexic.exceptions import LexicError
 from lexic.parsing.pda.compiler.program.flatten import FlatArm, FlatClone
@@ -26,10 +26,21 @@ PENDING, UNSEEN = -1, -2
 """A side's ledger entry for a copied frame still on its stack, and for one
 whose completion the ledger cannot read — a sub-run settled there."""
 
-SPANNED: list[tuple[int, list[Any]]] = []
+SPANNED: list[tuple[int, list[Never]]] = []
 """The rivals of a span check's floor (``Attempting._spanned``): none — its
 entry's ``won`` slot holds ``(end, answers)``, and a side that completes the
 sub-run exactly at ``end`` appends its values to ``answers`` and is done."""
+
+
+type Caller[Carry] = tuple[
+    FlatClone[Carry],
+    list[Carry],
+    int,
+    tuple[int, list[Carry]] | None,
+    list[tuple[int, list[Carry]]] | None,
+]
+"""The attempt entry a floor's sub-run is (the last slot of a
+:data:`~lexic.parsing.pda.runtime.admission.Floor`)."""
 
 
 class Floors[Carry]:
@@ -318,7 +329,7 @@ class Floors[Carry]:
             self.pos = end
             return True
         if entry is not None and entry[3] is not None:
-            self._resume_audit(entry, got)
+            self._resume_audit(entry, entry[3], got)
             return True
         if entry is not None:
             self.attempt(entry[0], entry[1], entry[2], got)
@@ -326,12 +337,15 @@ class Floors[Carry]:
         return False
 
     def _resume_audit(
-        self, entry: tuple[Any, ...], got: tuple[int, list[Carry]] | None
+        self,
+        entry: Caller[Carry],
+        won: tuple[int, list[Carry]],
+        got: tuple[int, list[Carry]] | None,
     ) -> None:
         """An audit resumed at an audited entry's floor, as the audit would
-        have gone on: ``got``, that entry's outcome, contested; the rest
-        audited; the kept arm committed."""
-        clone, out, idx, won, rivals = entry
+        have gone on: ``got``, that entry's outcome, contested with the
+        winner ``won``; the rest audited; the kept arm committed."""
+        clone, out, idx, _won, rivals = entry
         if got is not None and self._contest(
             clone.attempt[1][idx][-1], won, got, clone
         ):

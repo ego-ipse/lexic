@@ -17,7 +17,6 @@ list and the rest are dropped, and a closed iteration drops the parks it made.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from typing import Any
 
 from lexic.parsing.pda.compiler.program.flatten import FlatArm, FlatClone
 from lexic.parsing.pda.compiler.program.opcodes import (
@@ -26,6 +25,7 @@ from lexic.parsing.pda.compiler.program.opcodes import (
     OP_LIT,
 )
 from lexic.parsing.pda.compiler.specs import IslandPayload
+from lexic.parsing.pda.core.charsets import CharSet
 from lexic.parsing.pda.core.errors import (
     PdaFail,
     ProbeFork,
@@ -52,12 +52,16 @@ from lexic.parsing.pda.runtime.kernel.deferral.resume import (
     SUB,
     Reentered,
     Resuming,
+    Revived,
 )
 from lexic.parsing.pda.runtime.kernel.driver import PdaKernel
 from lexic.parsing.pda.runtime.kernel.verdicts.floors import PENDING, UNSEEN, next_stop
 from lexic.parsing.pda.runtime.kernel.verdicts.liveset import Level, Split, Strand
 
 __all__ = ["Deferring", "DeferringKernel", "DeferringNestingKernel"]
+
+type Loopbacks = tuple[Loopback | None, ...]
+"""An arm's owner marks: per item, the loopback of the take it commits."""
 
 type Where = tuple[bool, int, int]
 """An owner: whether it is an attempted iteration, its frame's depth, its item."""
@@ -74,12 +78,12 @@ class Deferring[Carry](Resuming[Carry]):
     def _has_candidate(self, end: int, loopback: Loopback) -> bool:
         """Whether a window position before ``end`` heads ``loopback`` — asked
         only where the program's owners carry more than one."""
-        if self.tables.program.deferral.shared:
+        if self._deferral.owned.shared:
             return True
         return self._deferral.candidate_before(self.text, end, loopback)
 
     def _deferred_span(
-        self, frame: Frame[Carry], arm: FlatArm, i: int, pos: int, end: int
+        self, frame: Frame[Carry], marks: Loopbacks, i: int, pos: int, end: int
     ) -> None:
         """Park the item's take where a candidate stop lies inside it: the
         kernel's span match asks on every owner's span, and the window test
@@ -89,18 +93,20 @@ class Deferring[Carry](Resuming[Carry]):
             end > state.wins[state.wi] or (state.wi and state.wins[state.wi - 1] > pos)
         ):
             return
-        loopback = arm.deferred[i]
+        loopback = marks[i]
         if loopback is None or end <= pos + 1 or not state.spans_window(pos, end):
             return
         if not self._has_candidate(end, loopback):
             return
         where: Where = (False, len(self.stack) - 1, i)
-        self._park(where, (pos, end), loopback, self._lengths_before(frame, arm, i))
+        self._park(
+            where, (pos, end), loopback, self._lengths_before(frame, frame.arm, i)
+        )
 
     def _deferred_iteration(
         self,
         frame: Frame[Carry],
-        arm: FlatArm,
+        marks: Loopbacks,
         i: int,
         pos: int,
         got: tuple[int, list[Carry]],
@@ -113,7 +119,7 @@ class Deferring[Carry](Resuming[Carry]):
             end > state.wins[state.wi] or (state.wi and state.wins[state.wi - 1] > pos)
         ):
             return
-        loopback = arm.deferred[i]
+        loopback = marks[i]
         if loopback is None or end <= pos + 1 or not state.spans_window(pos, end):
             return
         if not self._has_candidate(end, loopback):
@@ -137,7 +143,7 @@ class Deferring[Carry](Resuming[Carry]):
         where: Where,
         span: tuple[int, int],
         loopback: Loopback,
-        taken: tuple[Snapshot, list[list[Any]]] | None,
+        taken: tuple[Snapshot[Carry], list[list[Carry]]] | None,
     ) -> None:
         """Park the take ``span`` of the owner ``where``: the stack by
         reference (:func:`~.parks.snapshot`, or ``taken`` as read before the
@@ -152,13 +158,13 @@ class Deferring[Carry](Resuming[Carry]):
             state.owned.named[id(holder)] = holder
         carries = tuple(state.drained.ctx)
         for key in carries:
-            state.drained.live[key][0] += 1
+            state.drained.live[key].alive += 1
         memo = ParkMemo(side_context(self._caches, state.set.reading))
         state.parks.append(
             Park(snap, *span, *where, loopback, list(chain), carries, memo)
         )
 
-    def _snapshot(self) -> tuple[Snapshot, list[list[Any]]]:
+    def _snapshot(self) -> tuple[Snapshot[Carry], list[list[Carry]]]:
         """The stack as it stands, with the side's floors where one drives."""
         caches = self._caches
         floors = caches.side[4] if caches.probing and caches.side is not None else None
@@ -166,7 +172,7 @@ class Deferring[Carry](Resuming[Carry]):
 
     def _lengths_before(
         self, frame: Frame[Carry], arm: FlatArm, i: int
-    ) -> tuple[Snapshot, list[list[Any]]]:
+    ) -> tuple[Snapshot[Carry], list[list[Carry]]]:
         """The snapshot as it stood before the matcher appended this item's
         take value (:func:`~.parks.before_take`): a text-only item appended nothing."""
         snap, chain = self._snapshot()
@@ -249,7 +255,7 @@ class Deferring[Carry](Resuming[Carry]):
         (:meth:`_deferred_span`); every other span is the kernel's own."""
         end = super()._match_span(frame, arm, i, pos)
         if arm.deferred is not None:
-            self._deferred_span(frame, arm, i, pos, end)
+            self._deferred_span(frame, arm.deferred, i, pos, end)
         return end
 
     def _attempt_settle(
@@ -265,7 +271,7 @@ class Deferring[Carry](Resuming[Carry]):
         parks its sub-run made (:meth:`_dropped_iteration`)."""
         if arm.deferred is None or got is None:
             return super()._attempt_settle(frame, arm, i, pos, got)
-        self._deferred_iteration(frame, arm, i, pos, got)
+        self._deferred_iteration(frame, arm.deferred, i, pos, got)
         step = super()._attempt_settle(frame, arm, i, pos, got)
         if step != i:  # the loop closed: the iteration was not kept
             self._dropped_iteration(got[1])
@@ -284,7 +290,7 @@ class Deferring[Carry](Resuming[Carry]):
         super()._settle_arm(won, rivals, out)
 
     def _other_ends(
-        self, got: tuple[int, list[Carry]], follow: Any
+        self, got: tuple[int, list[Carry]], follow: CharSet
     ) -> tuple[tuple[int, list[Carry]], ...]:
         """An entry whose greedy take does not compose answers with the latest
         stop of its own parks that does, before it is dropped: the take's
@@ -378,7 +384,7 @@ class Deferring[Carry](Resuming[Carry]):
         self._ledger_resumed(ledger, depth)
         return nxt
 
-    def _floor_died(self, floor: Floor) -> Reentered | None:
+    def _floor_died(self, floor: Floor) -> Reentered[Carry] | None:
         """The floor's parks resumed at their latest stop that commits, or
         ``None`` where none does — the death site of a sub-run no Python call
         waits on (``Floors._catch``), as :meth:`~.resume.Resuming._sub_died`
@@ -439,7 +445,7 @@ class Deferring[Carry](Resuming[Carry]):
     # ── seeding ───────────────────────────────────────────────────────
 
     def _seed(
-        self, side: Side, seeds: list[Park], ranked: list[Carry] | None = None
+        self, side: Side, seeds: list[Park[Carry]], ranked: list[Carry] | None = None
     ) -> None:
         """``side`` given a lane of its own copies of ``seeds``, each over its
         own candidate list; ``ranked`` is the arm's holder in an arm's lane."""
@@ -449,7 +455,7 @@ class Deferring[Carry](Resuming[Carry]):
         ]
         self._deferral.lanes[id(side)] = (side, lane)
 
-    def _candidates_of(self, park: Park) -> list[int]:
+    def _candidates_of(self, park: Park[Carry]) -> list[int]:
         """The park's candidates, listed on first need."""
         memo = park.memo
         if memo.candidates is None:
@@ -548,7 +554,7 @@ class Deferring[Carry](Resuming[Carry]):
             self._lineage(reading, lane)
         return result
 
-    def _lineage(self, reading: Strand, lane: list[Park]) -> None:
+    def _lineage(self, reading: Strand, lane: list[Park[Carry]]) -> None:
         """``lane`` recorded under ``reading`` for the step's revival, once:
         a revived reading dying again brings the same lane back."""
         lineages = self._deferral.set.lineages
@@ -556,7 +562,7 @@ class Deferring[Carry](Resuming[Carry]):
             lineages.append((reading, lane))
 
     def _split_lane(
-        self, reading: Strand | None, lane: list[Park], children: Sequence[Side]
+        self, reading: Strand | None, lane: list[Park[Carry]], children: Sequence[Side]
     ) -> None:
         """A split side's lane, less the parks already seeded into the
         children: a step reading's go to its lineage, and a revived reading's
@@ -573,7 +579,9 @@ class Deferring[Carry](Resuming[Carry]):
         if id(reading.side) in state.revived:
             state.revived.update((id(child), child) for child in children)
 
-    def _revive(self, lane: list[Park], target: int, reading: Strand) -> list[Strand]:
+    def _revive(
+        self, lane: list[Park[Carry]], target: int, reading: Strand
+    ) -> list[Strand]:
         """The readings a dead reading's lane revives: one, a split's
         children, or none. ``reading`` is the one the lane belonged to: a
         live-drive park revived here takes its path, levels and ledger shape."""
@@ -585,11 +593,11 @@ class Deferring[Carry](Resuming[Carry]):
         finally:
             self._deferral.parks = saved
             state.reading = was
-        if got is None:
+        if not isinstance(got, Revived):
             return []
-        kind, strands = got
+        strands = got.strands
         state.revived.update((id(strand.side), strand.side) for strand in strands)
-        if kind == "one":
+        if not got.split:
             self._deferral.lanes[id(strands[0].side)] = (strands[0].side, lane)
         else:
             state.lineages.append((reading, lane))

@@ -23,8 +23,11 @@ from lexic.parsing.pda.runtime.build import Frame
 from lexic.parsing.pda.runtime.kernel.deferral.parks import (
     DeferralState,
     Drained,
+    DrainedKey,
+    DrainedPrefix,
     Owned,
     Park,
+    ParkKey,
     ParkMemo,
     SideContext,
     audit_state,
@@ -262,7 +265,9 @@ def test_a_park_key_is_read_once_off_the_snapshot() -> None:
         False,
     )
     assert park_key(park) is key
-    sided = Park(*park[:9], ParkMemo(SideContext([], None, (), None, [], (), (), ())))
+    sided = park._replace(
+        memo=ParkMemo(SideContext([], None, (), None, [], (), (), ()))
+    )
     assert park_key(sided)[4] is True
 
 
@@ -356,9 +361,11 @@ def test_a_memo_forked_for_a_lane_shares_what_was_read_but_not_its_stops() -> No
     """The key and prefix are the park's; the candidates are the lane's own."""
     side = SideContext([], None, (), None, [], (1,), (), ())
     memo = ParkMemo(side)
-    memo.key, memo.prefix, memo.candidates = ("k",), ("p",), [9, 4]
+    key: ParkKey = (3, (0, ()), (), (), True)
+    prefix: DrainedPrefix = ((0, ()), (), (), ())
+    memo.key, memo.prefix, memo.candidates = key, prefix, [9, 4]
     forked = memo.fork([4])
-    assert (forked.key, forked.prefix, forked.side) == (("k",), ("p",), side)
+    assert (forked.key, forked.prefix, forked.side) == (key, prefix, side)
     assert forked.candidates == [4]
     assert memo.candidates == [9, 4]
     assert forked.ranked is None and memo.ranked is None
@@ -390,7 +397,10 @@ def test_the_deferral_state_starts_with_no_park_over_its_windows() -> None:
         "arm_parks",
         "alias",
         "resumed_at",
+        "shared",
     )
+    assert state.owned.shared is False
+    assert DeferralState([2], 10, True).owned.shared is True
     assert state.owned.kept is None and state.set.reading is None
     assert DeferralState([], 0).wins == [1]
 
@@ -445,16 +455,19 @@ def test_a_drained_state_arrived_at_is_carried_once() -> None:
     answers dead and is neither carried nor pinned."""
     drained = Drained()
     record, _watch = audit()
-    assert drained.arrive("k", (record,)) is False
-    assert drained.live == {"k": [0, False]}
-    assert drained.ctx == ["k"] and drained.sites == ["k"]
+    key: DrainedKey = (4, ((0, ()), (0,), (), (id(record),)))
+    gone: DrainedKey = (5, key[1])
+    assert drained.arrive(key, (record,)) is False
+    assert list(drained.live) == [key]
+    assert (drained.live[key].alive, drained.live[key].died) == (0, False)
+    assert drained.ctx == [key] and drained.sites == [key]
     assert drained.pins == [(record,)] and drained.pins[0][0] is record
-    assert drained.arrive("k", (record,)) is False
-    assert drained.ctx == ["k"] and drained.sites == ["k"]
+    assert drained.arrive(key, (record,)) is False
+    assert drained.ctx == [key] and drained.sites == [key]
     assert len(drained.pins) == 1
-    drained.dead.add("gone")
-    assert drained.arrive("gone", ()) is True
-    assert "gone" not in drained.live
+    drained.dead.add(gone)
+    assert drained.arrive(gone, ()) is True
+    assert gone not in drained.live
     assert len(drained.pins) == 1
 
 
