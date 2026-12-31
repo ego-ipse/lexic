@@ -173,15 +173,14 @@ class Verdicts[Carry](LiveSet[Carry]):
         text = self.text
         verdict, opt = arm_rest_scan(arm, i, text, pos)
         if verdict == REST_ASCEND:
-            char = text[pos : pos + 1]
             for frame in self.stack[-2::-1]:
-                at = frame.suspended()
-                verdict, seen = arm_rest_scan(frame.arm, at, text, pos)
-                if not opt:  # once an optional admit is seen, no other changes it
-                    # A further iteration of the item it stands in is a stop side too.
-                    opt = seen or (
-                        frame.arm.his[at] != 1 and item_admits(frame.arm, at, char)
-                    )
+                held, at = frame.arm, frame.suspended()
+                verdict, seen = arm_rest_scan(held, at, text, pos)
+                # A further iteration of the item it stands in is a stop side too.
+                if seen:
+                    opt = True
+                elif held.his[at] != 1 and not opt:
+                    opt = item_admits(held, at, text[pos : pos + 1])
                 if verdict != REST_ASCEND:
                     break
         if verdict == REST_ADMITS_HARD:
