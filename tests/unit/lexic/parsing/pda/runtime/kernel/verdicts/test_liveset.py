@@ -128,7 +128,7 @@ def _stubbed(monkeypatch, dies: list[Side]) -> list[tuple[int, int]]:
 
 def _decide(kern: PdaKernel, *roots: Side, ahead_first: bool = False) -> int | None:
     """``_decide`` over ``roots`` on ``kern``."""
-    builders = [lambda _record, r=r: r for r in roots]
+    builders = [lambda r=r: r for r in roots]
     return vars(LiveSet)["_decide"](kern, builders, ahead_first)
 
 
@@ -386,19 +386,25 @@ REOPENING = (
     ],
     ids=["one-set", "every-set"],
 )
-def test_a_set_keeps_ledgers_only_once_a_meeting_needs_a_rank(
+def test_a_set_that_ranks_runs_once(
     monkeypatch, source: str | None, key: str, text: str, ranked: int
 ) -> None:
-    """A set runs first keeping no ledgers. The first meeting that needs a
-    rank finds none, and its set starts over keeping them; every later set of
-    the parse keeps them from the start, so that restart happens once a parse
-    however many sets rank."""
+    """Every side keeps its ledger from the start, so the first meeting that
+    needs a rank has it: no boundary's set runs twice, however many rank."""
+    settle, runs = vars(LiveSet)["_settled"], []
+
+    def counting_settle(self, *args):
+        """`_settled`, noting the boundary."""
+        runs.append(self.pos)
+        return settle(self, *args)
+
+    monkeypatch.setattr(LiveSet, "_settled", counting_settle)
     compiled = (
         _vyx().compiled if source is None else parity_helpers.built(source, key)[0]
     )
     tally = meeting_tally(compiled, text, monkeypatch)
-    assert tally["unrecorded"] == 1, tally
     assert tally["ranked"] >= ranked, tally
+    assert len(runs) == len(set(runs)), runs
 
 
 @pytest.mark.parametrize(("verdict", "took"), [(STOP_FORCED, 0), (TAKE, 1)])
@@ -521,6 +527,32 @@ def test_a_split_both_readings_rolled_back_is_passed_over(
         return
     assert _met(kern, stop, take) is take
     assert seen == asked
+
+
+@pytest.mark.parametrize(
+    ("there", "asked"), [(0, [0]), (4, None)], ids=["same-split", "other-split"]
+)
+def test_one_way_to_different_ends_parts_the_readings(
+    monkeypatch, there: int, asked: list[int] | None
+) -> None:
+    """A resumed stop asks its boundary again: both readings went way 0 there,
+    one to end 1 and one to end 2. They parted there, not at the later split
+    their ways differ at, and the longer end is the take whichever comes first.
+    Where the two boundaries are not one split, nothing can rank them."""
+    kern = live_kernel()
+    seen = _ranking(monkeypatch, TAKE)
+    later = Level([], 3, {})
+    short = _done((0, 1), ["x", "y"], _ROOT, later)._replace(forks=((0, 1), (0, 5)))
+    long = _done((0, 0), ["xy"], Level([], there, {}), later)._replace(
+        forks=((0, 2), (0, 4))
+    )
+    if asked is None:
+        with pytest.raises(ProbeFork, match="cannot be ranked"):
+            _met(kern, short, long)
+        return
+    assert _met(kern, short, long) is long
+    assert _met(kern, long, short) is long
+    assert seen == asked * 2
 
 
 def test_a_rolled_back_split_is_passed_over_on_a_real_document(monkeypatch) -> None:

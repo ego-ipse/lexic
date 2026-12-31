@@ -16,6 +16,8 @@ from tools.benchmark.bench import (
     MT_ROWS,
     SUMMARY,
     directive_digest,
+    row_input,
+    rows_of,
 )
 from tools.benchmark.cases.grammars import BENCHES, Bench
 from tools.benchmark.engines.seats import candidates
@@ -99,11 +101,11 @@ def measured_input(bench: Bench, name: str, full: bool) -> tuple[str, str]:
     """Which of the case's documents one seat read, as ``(scale, text)``.
 
     The mt rows always read the full corpus; ``--full`` puts every other seat
-    on it too. Public because the record and the run must not disagree about
-    which document a number came from.
+    on it too, and a case with messages has its rows read their list. Public
+    because the record and the run must not disagree about which document a
+    number came from.
     """
-    full_input = full or name in MT_ROWS
-    return ("full", bench.full) if full_input else ("corpus", bench.corpus)
+    return row_input(bench, name, full)
 
 
 def _provenance(
@@ -220,10 +222,13 @@ def row_names(
         grammar admits. A seat the grammar does not offer — a format
         specialist asked of another language — simply does not appear.
     """
-    lexic = ["lexic-pda", "lexic-earley", "lexic-lex", "lexic-lex-ns"]
-    if cores is not None:
-        lexic.extend(("lexic-mt", "lexic-mt-lex-ns"))
-    names = lexic + [name for name, _make in candidates(bench)]
+    if bench.messages is not None:
+        names = sorted(rows_of(bench), reverse=True)
+    else:
+        names = ["lexic-pda", "lexic-earley", "lexic-lex", "lexic-lex-ns"]
+        if cores is not None:
+            names.extend(("lexic-mt", "lexic-mt-lex-ns"))
+        names.extend(name for name, _make in candidates(bench))
     return names if seats is None else [name for name in names if name in seats]
 
 

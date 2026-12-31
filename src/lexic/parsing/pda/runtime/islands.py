@@ -25,7 +25,7 @@ from types import MappingProxyType
 from typing import Any, NamedTuple
 
 from lexic.exceptions import LexicError
-from lexic.ir import IrNoneType
+from lexic.ir import IrLiteral, IrNoneType, IrRuleRef, IrSeq
 from lexic.parsing.earley.kernel.forest.fasttree import (
     FastTree,
     FirstTree,
@@ -428,6 +428,11 @@ def _decoded(
         built, which is the executor-less path.
     """
     item, end = best
+    if policy.executor is not None:
+        text = kern.text[:end]
+        own = policy.executor.matched_value(name, text)
+        if own is not None:  # the value is the text: no derivation says more
+            return ParseTree(IrRuleRef(name), IrSeq(IrLiteral(text))), end, own
     handle = (item << kern.tables.packing.bits) | end
     build = FastTree(kern, None, policy.config.decide)
     tree = build.build(handle)

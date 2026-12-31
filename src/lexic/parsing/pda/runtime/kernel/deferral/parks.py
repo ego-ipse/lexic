@@ -18,40 +18,49 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections.abc import Sequence
-from typing import Any, NamedTuple
+from typing import NamedTuple
 
 from lexic.ir import IrLeaf, IrSelf
 from lexic.parsing.pda.core.loopback import Loopback
 from lexic.parsing.pda.runtime.admission import (
     Audit,
     Floor,
+    KernelCaches,
     RouteLane,
     Side,
     count_key,
     frames_copy,
 )
 from lexic.parsing.pda.runtime.build import Frame
-from lexic.parsing.pda.runtime.kernel.verdicts.liveset import Strand
+from lexic.parsing.pda.runtime.kernel.verdicts.liveset import Level, Strand
 
 __all__ = [
     "DEFERRING_SLOTS",
     "DeferralState",
     "Drained",
+    "DrainedKey",
+    "DrainedPrefix",
+    "Life",
+    "Lineages",
     "Owned",
     "Park",
+    "ParkKey",
     "ParkMemo",
     "SetState",
     "SideContext",
     "Snapshot",
+    "ancestry",
     "audit_state",
     "copies",
     "drained_prefix",
     "inflight",
     "names",
     "park_key",
+    "rolled_back",
     "side_context",
     "signature",
     "snapshot",
+    "standing",
 ]
 
 DEFERRING_SLOTS = ("_deferral",)
@@ -65,11 +74,41 @@ type Caps = list[list[int | None] | None]
 """Per frame, per sink slot, the slot's length at park time — ``None`` for a
 slot unopened then, or a frame with no sinks at all."""
 
+type Step = tuple[int, int] | tuple[()]
+"""A side's fork step (``Side[7]``): an item and where it ends, or none."""
 
-class Snapshot(NamedTuple):
+type Marks = tuple[int | None, ...]
+"""Per frame, the mark of the sub-run it roots, or ``None``."""
+
+type Tags = tuple[tuple[int, int], ...]
+"""The sub-runs in flight, each its root's ``(depth, id(clone))``."""
+
+type FrameKey = tuple[int, int, int, int, int]
+"""One frame's control state: its arm, item, count key, clone and start."""
+
+type Signature = tuple[int, tuple[FrameKey, ...]]
+"""How many frames a control state covers, and each one's."""
+
+type AuditState = tuple[tuple[int, int, int, int, int], ...]
+"""The audits in flight as their settles read them (:func:`audit_state`)."""
+
+type ParkKey = tuple[int, Signature, Tags, AuditState, bool]
+"""A park's dead key (:func:`park_key`)."""
+
+type DrainedPrefix = tuple[Signature, Marks, Tags, tuple[int, ...]]
+"""A drained state but its position: the control state, the marks, the tags,
+and the ids of the audit records (:func:`drained_prefix`)."""
+
+type DrainedKey = tuple[int, DrainedPrefix]
+"""A drained state: where it stands, and the rest."""
+
+
+class Snapshot[Carry](NamedTuple):
     """The stack as it stood when a park was made, by reference.
 
     :ivar frames: The ORIGINAL frames, bottom first — never copied here.
+    :ivar origins: The frame each was forked from then, or ``None``: a frame
+        that is built takes its inherited values and lets go of it.
     :ivar scalars: Each frame's :data:`Scalar` then.
     :ivar caps: Each frame's sink lengths then (:data:`Caps`).
     :ivar outs: Each frame's ``out`` length then.
@@ -80,41 +119,42 @@ class Snapshot(NamedTuple):
     :ivar routes: The route lane then.
     """
 
-    frames: list[Frame[Any]]
+    frames: list[Frame[Carry]]
+    origins: list[Frame[Carry] | None]
     scalars: tuple[Scalar, ...]
     caps: Caps
     outs: list[int]
-    marks: tuple[int | None, ...]
-    tags: tuple[tuple[int, int], ...]
+    marks: Marks
+    tags: Tags
     audits: tuple[Audit, ...]
     routes: RouteLane | None
 
 
-class SideContext(NamedTuple):
+class SideContext[Carry](NamedTuple):
     """What a park made inside a reading's drive keeps of that reading, so a
     resume inside the live set builds a side of the same set.
 
     :ivar floors: The side's floors then, copied.
-    :ivar ledger: Its ledger then, copied, or ``None``.
+    :ivar ledger: Its ledger then, copied.
     :ivar step: The side's fork step (``Side[7]``).
     :ivar root: Its root output.
-    :ivar copies: Its rank copies (``Side[6]``).
+    :ivar copies: Its rank copies then (``Side[6]``).
     :ivar path: The reading's path through the set's splits.
     :ivar forks: The reading's fork steps.
     :ivar levels: The reading's levels.
     """
 
     floors: list[Floor]
-    ledger: list[int] | None
-    step: tuple[int, int] | tuple[()]
-    root: list[Any] | None
-    copies: Sequence[Frame[Any]]
+    ledger: list[int]
+    step: Step
+    root: list[Carry] | None
+    copies: Sequence[Frame[Carry]]
     path: tuple[int, ...]
-    forks: tuple[Any, ...]
-    levels: tuple[Any, ...]
+    forks: tuple[Step, ...]
+    levels: tuple[Level, ...]
 
 
-class ParkMemo(IrLeaf[IrSelf, IrSelf]):
+class ParkMemo[Carry](IrLeaf[IrSelf, IrSelf]):
     """What a park computes when it is first taken, and what its lane sets.
 
     :ivar key: The park's dead key (:func:`park_key`), once read.
@@ -129,15 +169,17 @@ class ParkMemo(IrLeaf[IrSelf, IrSelf]):
 
     __slots__ = ("key", "prefix", "candidates", "side", "ranked")
 
-    def __init__(self, side: SideContext | None) -> None:
+    def __init__(self, side: SideContext[Carry] | None) -> None:
         """Start empty, inside ``side``."""
-        self.key: tuple[Any, ...] | None = None
-        self.prefix: tuple[Any, ...] | None = None
+        self.key: ParkKey | None = None
+        self.prefix: DrainedPrefix | None = None
         self.candidates: list[int] | None = None
         self.side = side
-        self.ranked: list[Any] | None = None
+        self.ranked: list[Carry] | None = None
 
-    def fork(self, candidates: list[int], ranked: list[Any] | None = None) -> ParkMemo:
+    def fork(
+        self, candidates: list[int], ranked: list[Carry] | None = None
+    ) -> ParkMemo[Carry]:
         """The memo of a lane's own copy of the park, over ``candidates``."""
         forked = ParkMemo(self.side)
         forked.key, forked.prefix, forked.candidates = self.key, self.prefix, candidates
@@ -145,7 +187,7 @@ class ParkMemo(IrLeaf[IrSelf, IrSelf]):
         return forked
 
 
-class Park(NamedTuple):
+class Park[Carry](NamedTuple):
     """One deferred take, as its owner committed it.
 
     :ivar snap: The stack then (:class:`Snapshot`).
@@ -161,21 +203,21 @@ class Park(NamedTuple):
     :ivar memo: What the park learns when taken (:class:`ParkMemo`).
     """
 
-    snap: Snapshot
+    snap: Snapshot[Carry]
     pos: int
     end: int
     iteration: bool
     depth: int
     item: int
     loopback: Loopback
-    chain: list[list[Any]]
-    carries: tuple[Any, ...]
-    memo: ParkMemo
+    chain: list[list[Carry]]
+    carries: tuple[DrainedKey, ...]
+    memo: ParkMemo[Carry]
 
 
-def inflight(
-    stack: list[Frame[Any]], floors: list[Floor] | None
-) -> tuple[tuple[int | None, ...], tuple[tuple[int, int], ...]]:
+def inflight[Carry](
+    stack: list[Frame[Carry]], floors: list[Floor] | None
+) -> tuple[Marks, Tags]:
     """The sub-runs in flight, read uniformly off a live stack and off a side:
     per depth the root's mark — the frame's own start, or the floor's where
     the side holds the sub-run as a floor — and the structural tags. One
@@ -198,12 +240,12 @@ def inflight(
     return tuple(marks), tags
 
 
-def snapshot(
-    stack: list[Frame[Any]],
+def snapshot[Carry](
+    stack: list[Frame[Carry]],
     floors: list[Floor] | None,
     audits: tuple[Audit, ...],
     routes: RouteLane | None,
-) -> tuple[Snapshot, list[list[Any]]]:
+) -> tuple[Snapshot[Carry], list[list[Carry]]]:
     """One pass over ``stack``: the :class:`Snapshot`, and the chain — the
     holders of the sub-runs in flight, the marked roots' ``out`` lists and the
     floors' holders."""
@@ -223,12 +265,22 @@ def snapshot(
     if floors:
         chain += [floor[2] for floor in floors]
     snap = Snapshot(
-        list(stack), tuple(scalars), caps, outs, marks, tags, audits, routes
+        list(stack),
+        [frame.inherited for frame in stack],
+        tuple(scalars),
+        caps,
+        outs,
+        marks,
+        tags,
+        audits,
+        routes,
     )
     return snap, chain
 
 
-def side_context(caches: Any, reading: Strand | None) -> SideContext | None:
+def side_context[Carry](
+    caches: KernelCaches[Carry], reading: Strand | None
+) -> SideContext[Carry] | None:
     """The side ``caches`` drives, as a park made inside it carries it: its
     floors, ledger, step, root, copies and ``reading``'s path, forks and
     levels; ``None`` outside a side."""
@@ -237,32 +289,47 @@ def side_context(caches: Any, reading: Strand | None) -> SideContext | None:
         return None
     return SideContext(
         list(side[4]),
-        None if side[5] is None else list(side[5]),
+        list(side[5]),
         side[7],
         side[3],
-        side[6],
+        list(side[6]),
         reading.path if reading is not None else (),
         reading.forks if reading is not None else (),
         reading.levels if reading is not None else (),
     )
 
 
-def names(chain: list[list[Any]], holder: list[Any]) -> bool:
+def rolled_back[Carry](
+    ctx: SideContext[Carry], park: Park[Carry], cut: int
+) -> SideContext[Carry]:
+    """The reading of ``ctx`` with ``park``'s iteration ending at ``cut``: the
+    iteration's own frame completed there, and not at the dropped take's end,
+    on the ledger. The splits the reading came through keep what they froze."""
+    if not park.iteration:
+        return ctx
+    child = park.depth + 1
+    ledger = list(ctx.ledger)
+    if child < len(ledger) and ledger[child] > park.pos:
+        ledger[child] = cut
+    return ctx._replace(ledger=ledger)
+
+
+def names[Carry](chain: list[list[Carry]], holder: list[Carry]) -> bool:
     """Whether ``holder`` is one of the lists ``chain`` names — by identity."""
     return any(c is holder for c in chain)
 
 
-def copies(
-    park: Park, recording: bool, remap: dict[int, list[Any]]
-) -> list[Frame[Any]]:
+def copies[Carry](
+    park: Park[Carry], recording: bool, remap: dict[int, list[Carry]]
+) -> list[Frame[Carry]]:
     """The resume's working frames: the park's original frames copied now
     (:func:`frames_copy`, which forks every container empty), their scalar
     state put back as it stood, and each sink slot given its inherited prefix
     cut to the park-time length."""
     snap = park.snap
     forked = frames_copy(snap.frames, recording, remap)
-    for copy, orig, scalar, caps, mark in zip(
-        forked, snap.frames, snap.scalars, snap.caps, snap.marks
+    for copy, orig, origin, scalar, caps, mark in zip(
+        forked, snap.frames, snap.origins, snap.scalars, snap.caps, snap.marks
     ):
         copy.i, copy.count = scalar[0], scalar[1]
         if scalar[2] is not None and copy.ends is not None:
@@ -272,18 +339,25 @@ def copies(
         if caps is None:
             copy.sinks = None  # the original grew sinks after the park
         elif copy.sinks is not None:
-            _cut_sinks(copy, orig, caps)
+            _cut_sinks(copy, orig, origin, caps)
         copy.inherited = None
     return forked
 
 
-def _cut_sinks(copy: Frame[Any], orig: Frame[Any], caps: list[int | None]) -> None:
+def _cut_sinks[Carry](
+    copy: Frame[Carry],
+    orig: Frame[Carry],
+    origin: Frame[Carry] | None,
+    caps: list[int | None],
+) -> None:
     """Each open sink slot of ``copy`` given the values it held at park time:
-    the fork chain's prefix, then the original's own values cut to the cap."""
+    the prefix of ``origin``'s chain, then the original's own values cut to the
+    cap. An original built since holds that prefix in front of its own values
+    (:meth:`~lexic.parsing.pda.runtime.build.Frame.adopt_inherited`)."""
     sinks = copy.sinks
     if sinks is None:
         return
-    deeper = orig.inherited
+    adopted = origin is not None and orig.inherited is None
     own_sinks = orig.sinks or ()
     for at, slot in enumerate(sinks):
         cap = caps[at] if at < len(caps) else None
@@ -292,12 +366,15 @@ def _cut_sinks(copy: Frame[Any], orig: Frame[Any], caps: list[int | None]) -> No
             continue
         if slot is None:
             continue
-        prefix = deeper.inherited_prefix(at) if deeper is not None else []
+        prefix = origin.inherited_prefix(at) if origin is not None else []
         own = own_sinks[at] if at < len(own_sinks) else None
-        slot[:0] = [*prefix, *own[:cap]] if own else prefix
+        start = len(prefix) if adopted else 0
+        slot[:0] = [*prefix, *own[start : start + cap]] if own else prefix
 
 
-def before_take(snap: Snapshot, depth: int, transparent: bool, i: int) -> Snapshot:
+def before_take[Carry](
+    snap: Snapshot[Carry], depth: int, transparent: bool, i: int
+) -> Snapshot[Carry]:
     """``snap`` as the stack stood before item ``i`` of the frame at ``depth``
     appended its take: a transparent frame's out is one shorter, a capturing
     frame's cap on the item one lower."""
@@ -312,9 +389,9 @@ def before_take(snap: Snapshot, depth: int, transparent: bool, i: int) -> Snapsh
     return snap
 
 
-def signature(
-    frames: list[Frame[Any]], scalars: tuple[Scalar, ...], upto: int
-) -> tuple[Any, ...]:
+def signature[Carry](
+    frames: list[Frame[Carry]], scalars: tuple[Scalar, ...], upto: int
+) -> Signature:
     """:func:`~lexic.parsing.pda.runtime.admission.control_signature` without
     its position, over the first ``upto`` of the park's frames and saved scalars."""
     return (
@@ -332,7 +409,7 @@ def signature(
     )
 
 
-def park_key(park: Park) -> tuple[Any, ...]:
+def park_key[Carry](park: Park[Carry]) -> ParkKey:
     """The park's dead key, read off the snapshot when the park is taken or
     exhausted: where it stood, the control state, the sub-runs in flight, the
     audits in flight as their settle reads them (:func:`audit_state`) and
@@ -350,7 +427,7 @@ def park_key(park: Park) -> tuple[Any, ...]:
     return memo.key
 
 
-def audit_state(audits: Sequence[Audit]) -> tuple[tuple[int, int, int, int, int], ...]:
+def audit_state(audits: Sequence[Audit]) -> AuditState:
     """Each audit in flight as its settle reads it — the depth its sub-run
     roots at, the entry, the attempt position, where the winner ends and how
     many rivals it has met — the audit part of a boundary's meeting key
@@ -362,7 +439,7 @@ def audit_state(audits: Sequence[Audit]) -> tuple[tuple[int, int, int, int, int]
     )
 
 
-def drained_prefix(park: Park) -> tuple[Any, ...]:
+def drained_prefix[Carry](park: Park[Carry]) -> DrainedPrefix:
     """Everything of the drained state but the cut: the control state the
     resumed drive provably passes right after the owner commits — the owner
     stepped (its item passed, or its loop one iteration longer), then every
@@ -387,11 +464,39 @@ def drained_prefix(park: Park) -> tuple[Any, ...]:
     )
 
 
+def standing[Carry](
+    stack: list[Frame[Carry]], floors: list[Floor] | None, audits: list[Audit]
+) -> DrainedPrefix:
+    """The drained state a live ``stack`` stands in, but its position: what
+    :func:`drained_prefix` predicts of a park."""
+    scalars = tuple(
+        (f.i, f.count, None if f.ends is None else tuple(f.ends)) for f in stack
+    )
+    marks, tags = inflight(stack, floors)
+    ids = tuple(id(audit) for audit in audits)
+    return signature(stack, scalars, len(stack)), marks, tags, ids
+
+
+class Life(IrLeaf[IrSelf, IrSelf]):
+    """Whether a drained state can still be reached.
+
+    :ivar alive: The parks alive that were made under it.
+    :ivar died: Whether a resume standing in it died.
+    """
+
+    __slots__ = ("alive", "died")
+
+    def __init__(self) -> None:
+        """Start with no park made under it, and no death."""
+        self.alive = 0
+        self.died = False
+
+
 class Drained(IrLeaf[IrSelf, IrSelf]):
     """The drained-state memo and the audit memo.
 
     :ivar dead: Drained states proven dead.
-    :ivar live: Drained state → ``[parks alive made under it, resume died]``.
+    :ivar live: Drained state → its :class:`Life`.
     :ivar ctx: The drained states of the resumes in flight, innermost last.
     :ivar sites: The states the current resume recorded at its settles.
     :ivar pins: The audit records every recorded key names by id, held for the
@@ -402,13 +507,13 @@ class Drained(IrLeaf[IrSelf, IrSelf]):
 
     def __init__(self) -> None:
         """Start empty and unarmed."""
-        self.dead: set[Any] = set()
-        self.live: dict[Any, list[Any]] = {}
-        self.ctx: list[Any] = []
-        self.sites: list[Any] = []
+        self.dead: set[DrainedKey] = set()
+        self.live: dict[DrainedKey, Life] = {}
+        self.ctx: list[DrainedKey] = []
+        self.sites: list[DrainedKey] = []
         self.pins: list[tuple[Audit, ...]] = []
 
-    def arrive(self, key: Any, audits: tuple[Audit, ...]) -> bool:
+    def arrive(self, key: DrainedKey, audits: tuple[Audit, ...]) -> bool:
         """A resumed drive standing in drained state ``key``, whose audit
         part names ``audits`` by id: dead already, or carried by the resume
         from here — the parks made from here keep it alive, its death is
@@ -419,14 +524,14 @@ class Drained(IrLeaf[IrSelf, IrSelf]):
         if key in self.dead:
             return True
         if key not in self.live:
-            self.live[key] = [0, False]
+            self.live[key] = Life()
             self.ctx.append(key)
             self.sites.append(key)
             self.pins.append(audits)
         return False
 
 
-class Owned(IrLeaf[IrSelf, IrSelf]):
+class Owned[Carry](IrLeaf[IrSelf, IrSelf]):
     """Which sub-run owns which park, and what the last resume replaced.
 
     :ivar named: Every holder some park's chain names, by id — the O(1) test
@@ -437,26 +542,82 @@ class Owned(IrLeaf[IrSelf, IrSelf]):
     :ivar alias: A reached floor's outcome list id → the floor's holder.
     :ivar resumed_at: ``(floor, end)`` of the last sub-scope resume: a
         replacing entry's readable end for the ledger.
+    :ivar shared: Whether every item that owns a stop carries one loopback, so
+        a window position inside its take is a candidate stop, untested.
     """
 
-    __slots__ = ("named", "dead", "kept", "arm_parks", "alias", "resumed_at")
+    __slots__ = ("named", "dead", "kept", "arm_parks", "alias", "resumed_at", "shared")
+
+    def __init__(self, shared: bool) -> None:
+        """Start with nothing owned."""
+        self.named: dict[int, list[Carry]] = {}
+        self.dead: set[ParkKey] = set()
+        self.kept: list[Carry] | None = None
+        self.arm_parks: dict[int, list[Park[Carry]]] | None = None
+        self.alias: dict[int, list[Carry]] = {}
+        self.resumed_at: tuple[int, int] | None = None
+        self.shared = shared
+
+
+class Lineages[Carry](IrLeaf[IrSelf, IrSelf]):
+    """One set's lanes that no reading drives with, and who lives on for whom.
+
+    :ivar waiting: ``(reading, parks)`` of each lane whose reading split or
+        died: revived when no descendant of the reading's path survives.
+    :ivar met: Who lives on for whom, oldest first, as ``(path, path)``: the
+        first reading merged into the second, the two standing in one state, or
+        its lane revived the second. The first lives while the second does.
+    :ivar taken: Per park key and cut, the paths of the readings it revived.
+    """
+
+    __slots__ = ("waiting", "met", "taken")
 
     def __init__(self) -> None:
-        """Start with nothing owned."""
-        self.named: dict[int, list[Any]] = {}
-        self.dead: set[Any] = set()
-        self.kept: list[Any] | None = None
-        self.arm_parks: dict[int, list[Park]] | None = None
-        self.alias: dict[int, list[Any]] = {}
-        self.resumed_at: tuple[int, int] | None = None
+        """Start with no lane waiting, no meeting and no park taken."""
+        self.waiting: list[tuple[Strand, list[Park[Carry]]]] = []
+        self.met: list[tuple[tuple[int, ...], tuple[int, ...]]] = []
+        self.taken: dict[tuple[ParkKey, int], set[tuple[int, ...]]] = {}
+
+    def living(self, readings: list[Strand], end: int) -> set[tuple[int, ...]]:
+        """Every path some reading of ``readings`` goes on from, itself or as
+        the one another lives on as. Where they all stand on one side of the
+        set's own choice, no reading of the other side lives on in them: the
+        set would settle with that side's stops untried. Once they have all
+        read the text, to ``end``, none of those stops is due: tried one by
+        one, each would only merge into them again."""
+        paths: set[tuple[int, ...]] = set()
+        for reading in readings:
+            paths.update(ancestry(reading.path))
+        ways = {reading.path[0] for reading in readings}
+        settled = len(ways) == 1 and any(reading.side[1] < end for reading in readings)
+        for gone, kept in reversed(self.met):
+            if kept in paths and not (settled and gone[0] != kept[0]):
+                paths.update(ancestry(gone))
+        return paths
+
+    def revived(self, key: ParkKey, cut: int, readings: list[Strand]) -> None:
+        """``cut`` of the state ``key`` names revived as ``readings``."""
+        paths = self.taken.setdefault((key, cut), set())
+        paths.update(reading.path for reading in readings)
+
+    def came_through(self, key: ParkKey, cut: int, path: tuple[int, ...]) -> bool:
+        """Whether the reading at ``path`` goes on from one ``cut`` of this
+        same state revived: taken again, it would revive itself without end."""
+        revived = self.taken.get((key, cut))
+        return revived is not None and not revived.isdisjoint(ancestry(path))
 
 
-class SetState(IrLeaf[IrSelf, IrSelf]):
+def ancestry(path: tuple[int, ...]) -> list[tuple[int, ...]]:
+    """``path`` and every path it goes on from."""
+    return [path[:size] for size in range(1, len(path) + 1)]
+
+
+class SetState[Carry](IrLeaf[IrSelf, IrSelf]):
     """The live set as the deferral sees it.
 
     :ivar reading: The reading being driven, or ``None``.
-    :ivar lineages: ``(reading, parks)`` of lanes whose reading split: revived
-        when no descendant of the path survives.
+    :ivar lineages: The lanes of the readings that split or died
+        (:class:`Lineages`).
     :ivar revived: The sides a park revived, by id, each held so its id stays
         its own: a value question inside one is its own, not the set's.
     :ivar in_revived: Whether the side being driven is a revived one.
@@ -480,15 +641,15 @@ class SetState(IrLeaf[IrSelf, IrSelf]):
     def __init__(self) -> None:
         """Start outside any set."""
         self.reading: Strand | None = None
-        self.lineages: list[tuple[Strand, list[Park]]] = []
+        self.lineages: Lineages[Carry] = Lineages()
         self.revived: dict[int, Side] = {}
         self.in_revived = False
-        self.seeded: dict[int, Park] = {}
-        self.split_lane: list[Park] | None = None
+        self.seeded: dict[int, Park[Carry]] = {}
+        self.split_lane: list[Park[Carry]] | None = None
         self.readings: dict[int, Strand] = {}
 
 
-class DeferralState(IrLeaf[IrSelf, IrSelf]):
+class DeferralState[Carry](IrLeaf[IrSelf, IrSelf]):
     """The deferral's whole state, one record on the kernel.
 
     :ivar parks: The parks in scope — the live drive's, or the lane of the
@@ -505,15 +666,15 @@ class DeferralState(IrLeaf[IrSelf, IrSelf]):
 
     __slots__ = ("parks", "lanes", "wins", "wi", "drained", "owned", "set")
 
-    def __init__(self, positions: list[int], length: int) -> None:
+    def __init__(self, positions: list[int], length: int, shared: bool = False) -> None:
         """Start with no parks, over the candidate ``positions`` of a text of
-        ``length`` characters."""
-        self.parks: list[Park] = []
-        self.lanes: dict[int, tuple[Side, list[Park]]] = {}
+        ``length`` characters; ``shared`` as :attr:`Owned.shared`."""
+        self.parks: list[Park[Carry]] = []
+        self.lanes: dict[int, tuple[Side, list[Park[Carry]]]] = {}
         self.wins: list[int] = [*positions, length + 1]
         self.wi = 0
         self.drained = Drained()
-        self.owned = Owned()
+        self.owned = Owned(shared)
         self.set = SetState()
 
     def spans_window(self, pos: int, end: int) -> bool:

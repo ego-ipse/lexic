@@ -299,9 +299,7 @@ class WatchedKernel[M](PdaKernel[M]):
         finally:
             self._aside -= 1
 
-    def _decide(
-        self, roots: Sequence[Callable[[bool], Side]], ahead_first: bool
-    ) -> int:
+    def _decide(self, roots: Sequence[Callable[[], Side]], ahead_first: bool) -> int:
         """A boundary settled by a live set over its ways, each read on a
         copied stack: its text is a candidate's, so no scan is kept."""
         self._flush()

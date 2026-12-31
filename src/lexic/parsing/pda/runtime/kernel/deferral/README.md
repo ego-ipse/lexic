@@ -32,5 +32,6 @@ ranks against the right levels.
 through a set: a park is pruned with the iteration or arm that is not kept, a
 reading that dies with a lane revives from it after the step (the drive knows
 the step's readings by their sides), a reading that splits passes
-its lane to its children's lineage, and a value question inside a revived
+its lane to its children's lineage, a reading merged into another lives on
+as the one kept, its lanes waiting with it, and a value question inside a revived
 reading is held for the rank rather than refused.

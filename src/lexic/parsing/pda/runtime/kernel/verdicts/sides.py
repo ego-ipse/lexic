@@ -81,22 +81,21 @@ class Sides[Carry](Floors[Carry]):
         """Provided by the kernel — item ``i``'s lazily-allocated sink."""
         raise NotImplementedError
 
-    def _forked(self, record: bool = False) -> Side:
+    def _forked(self) -> Side:
         """The live stack forked at the cursor as an undriven :data:`Side`.
 
         The lane forks with the stack, so whichever side loses takes the routes
         it published with it; the sub-runs the stack sits inside come with it
         too (:meth:`_side_floors`), looked for only when a frame's clone can
-        root one. A side that ``record``s keeps a ledger, every copied frame
-        pending until it completes, and every copy keeps where its items end
-        (:func:`frames_copy`): what the rank reads, and what stopping at each
-        copied frame costs, so only a verdict that ranks pays for it.
+        root one. The side keeps a ledger, every copied frame pending until it
+        completes, and every copy keeps where its items end
+        (:func:`frames_copy`): what a rank reads.
 
         :raises ProbeFork: When the stack does not say how to settle one of
             those sub-runs.
         """
         remap: dict[int, list[Any]] = {}
-        forked = frames_copy(self.stack, record, remap)
+        forked = frames_copy(self.stack, True, remap)
         root: list[Carry] = forked[0].out
         floors: list[Floor] = []
         outer = self._caches.side if self._caches.probing else None
@@ -124,8 +123,8 @@ class Sides[Carry](Floors[Carry]):
             routes,
             root,
             floors,
-            [PENDING] * len(forked) if record else None,
-            [*forked] if record else (),
+            [PENDING] * len(forked),
+            [*forked],
             (),
         )
 
@@ -135,7 +134,6 @@ class Sides[Carry](Floors[Carry]):
         i: int,
         pos: int,
         taken: tuple[int, list[Carry]] | None,
-        record: bool = False,
     ) -> Side:
         """One side of a loop boundary, undriven, as a resumable :data:`Side`:
         the live stack forked (:meth:`_forked`) with the boundary decided —
@@ -144,7 +142,7 @@ class Sides[Carry](Floors[Carry]):
         :raises ProbeFork: When the stack does not say how to settle a sub-run
             it sits inside.
         """
-        forked, _at, routes, root, floors, ledger, copies, fork = self._forked(record)
+        forked, _at, routes, root, floors, ledger, copies, fork = self._forked()
         top = forked[-1]
         if taken is None:
             top.close_loop(i, pos)
@@ -166,14 +164,12 @@ class Sides[Carry](Floors[Carry]):
         finally:
             self.stack = saved
 
-    def _extent_side(
-        self, k: int, end: int, values: list[Carry], record: bool = False
-    ) -> Side:
+    def _extent_side(self, k: int, end: int, values: list[Carry]) -> Side:
         """One way item ``k`` of the top frame can end — an island's completion,
         or an attempted arm — as a side: the live stack forked, ``values`` in
         the item, the cursor ``end`` past it. An exactly-once item's end is
         written where the drive would not."""
-        forked, pos, routes, root, floors, ledger, copies, _fork = self._forked(record)
+        forked, pos, routes, root, floors, ledger, copies, _fork = self._forked()
         top = forked[-1]
         if values:
             self._spliced(forked, top.arm, k, values)
@@ -186,14 +182,13 @@ class Sides[Carry](Floors[Carry]):
         boundary: tuple[FlatArm, int, int],
         end: int,
         values: list[Carry],
-        record: bool = False,
     ) -> Side:
         """One completion of an island that is an attempted iteration's whole
         sub-run, as a side: the iteration of item ``i`` at ``pos`` —
         ``boundary`` is ``(arm, i, pos)`` — taken with that completion's
         ``values``, its extent the fork's own step."""
         arm, i, pos = boundary
-        side = self._side(arm, i, pos, (pos + end, values), record)
+        side = self._side(arm, i, pos, (pos + end, values))
         return side[:7] + ((i, pos + end),)
 
     def _descent_item(self, out: list[Carry]) -> int:
@@ -227,11 +222,7 @@ class Sides[Carry](Floors[Carry]):
         caches.side = side
         try:
             floors = side[4]
-            ledger = side[5]
-            if floors or ledger is not None:
-                self._drive_floors(floors, ledger, limit)
-            else:  # the common side: nothing to settle, nothing to record
-                self._drive(0, limit)
+            self._drive_floors(floors, side[5], limit)
             if not self.stack and self.pos != len(self.text):
                 # Drained short of the end: trailing input. This is the one
                 # place a side's completion is decided.

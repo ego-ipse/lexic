@@ -84,6 +84,15 @@ class RuleRoutine[Carry](NamedTuple):
     source: int
     construction: Construction[Carry] | None
 
+    @property
+    def matching(self) -> Construction[Carry] | None:
+        """The construction of a rule whose value IS its matched text — it
+        fills a field from the rule's own extent — or ``None`` for any other."""
+        construction = self.construction
+        if construction is None or not construction.matched:
+            return None
+        return construction
+
 
 def rule_routines[Carry, Result](
     program: ProductProgram[Carry, Result],

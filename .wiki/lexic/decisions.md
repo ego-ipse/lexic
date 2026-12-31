@@ -963,7 +963,12 @@ stood. Three rules settle the set:
   had won, and the attempt lost an arm Earley derives (a fuzz grammar's
   `babb`). Different values are ranked at the split where they parted, on ledgers kept
   through every split since (`Level`): the composite of the frames frozen as
-  they completed and the reading's own. A split whose frames both readings
+  they completed and the reading's own. Two readings part where they went
+  different ways, or one way to different ends (`_parted`): a resumed stop asks
+  its boundary again with ends of its own, so way 0 ends at 1 for one reading
+  and at 2 for another. Told apart by their ways alone, the two were compared
+  at later splits that stood at different places, and the set declined
+  (`bbb;ab` under `p ::= x y | x`, `x ::= [b;]+ | "c" "c"`). A split whose frames both readings
   rolled back (equal completions below, unreadable on both from one depth up)
   decided nothing, and the next split they part at is ranked, if it is the same
   split on both (one position, one control state). A tie forks by name;
@@ -991,9 +996,12 @@ behind and the set grows elsewhere, so it is the bound's last resort.
 boundaries, three sets a parse), where the first build cost the decision path
 +117 µs a parse over the lockstep and now costs 10–25 µs less:
 
-- **ledgers on demand** — a set runs keeping none; the first meeting that
-  needs a rank restarts it keeping them (`Unrecorded`), and later sets of the
-  parse keep them from the start (`RunScope.ranks`);
+- **one run a set** — every side keeps its ledger from its fork. A set that ran
+  without them and started over at the first rank did its work twice, and its
+  second run was not the first one's: an arm choice nested in the first had
+  cleared the outer choice's parks (`owned.arm_parks`), so the arms' stops went
+  untried and an ambiguous text could answer (`baaba;` over `q ::= "a" | [ab]+
+  | r s`);
 - **the plan** — a decided set's survivors are the live parse's own
   continuation, so the splits they all came through the same way are the next
   boundaries the live drive meets, already answered (`planned`, keyed by the
@@ -1347,6 +1355,39 @@ alone (a root marked below zero), which the base kernel already walked. A park s
 rank — settles the ranked arm's floor bare on resume (`RANKED`): the set's
 sides ARE the arms, so no entry is tried or audited again, and the resumed arm
 is that side's own continuation. Nothing on this path goes to Earley.
+A stop resumed inside the live set is a side of the set BEFORE its owner is
+re-run: its floors are settled and its ledger opened from the copies the park
+took, and it stands as the side being driven while the re-run goes. A boundary
+inside that re-run splits the resumed side; built after it, the split forked
+the side that had died and its readings carried a ledger of other frames.
+Ledger and rank copies are taken together or not at all. A dead or split
+reading's parks wait in the set's `Lineages` until nothing goes on from it:
+a reading merged into another lives on as the one kept, and a reading whose
+park was revived lives on as what the revival made. Counting either as dead
+revives the same park beside its own living result, once per meeting.
+Once every reading stands on one side of the set's own choice, a reading of the
+other side no longer lives on in one of them: its stops are tried before the set
+settles, unless they have all read the whole text: then each stop would only
+merge into them again (`babbabbb` ran out of steps that way). A cut that revived
+readings is noted per control state (`Lineages.taken`), and a reading that goes
+on from one of them does not take it again: that state would revive itself
+without end. The note is the reading's own, since another reading in the same
+state may be the one Earley keeps (`bb;ab;` over `q ::= r [b;]* | [ab]+ | "b"`).
+A resumed iteration ended at its stop, so the ledger says so
+(`parks.rolled_back`); with the dropped take's end the rank kept the wrong
+reading. The splits the reading came through keep what they froze: with their
+frames open again the rank had nothing to tell the readings apart by (`b;;ab`).
+A park out of stops marks its state dead even where one of them revived a
+reading. An undecidable question in the re-run of a stop inside the set is no
+death: it goes to the gated engine. A boundary that goes two ways inside a live
+resume's re-run has no set to carry it, and declines too.
+
+Known limits. Frames deeper inside a resumed iteration keep the ends the dropped
+take gave them: read as unseen, `bccc;` (`p ::= q? q r | "a"? [ac]+ | [a;]+ q`)
+declines. In the live drive an undecidable question in a stop's re-run still
+counts as its death, so another stop can win where the parse should decline. A
+loop is left before a dead take's own earlier stops are tried (`ababb;bb;`
+answers wrong).
 
 **A deferred stop-set that meets a loopback is filed hard** where the loop has
 an exit (`conflicts.defer_stop_set`, the exited branch): where a character of the loop's FIRST is in its
@@ -1863,9 +1904,11 @@ engine reads a carving:
   did is still a step, as Earley's chain boundaries are. The one exception is
   an iteration at a boundary whose loop had taken nothing: it may be
   zero-width, which the loop's carving drops, so it forks. It cannot be where
-  a frame from the iteration up passed a mandatory literal or class, so there
-  the step is ranked: a later vyx line, whose iteration read the `\n`
-  separator before its run forked, is ranked like the first.
+  a frame from the iteration up passed a mandatory item that reads text — a
+  literal, a class, or a reference to a rule that never matches nothing, which
+  is a clone without a `default` — so there the step is ranked: a later vyx
+  line, whose iteration read the `\n` separator before its run forked, is
+  ranked like the first.
 - **An open child** at a convergence ends somewhere in the sides' common
   future; it is ranked only where every end it can reach ranks the same way
   (`_kept_open`), whatever the decider. Leftmost-longest's slot is the end
@@ -1887,13 +1930,6 @@ killed by a reading the decider does not share.
 > **Superseded in part** by the live set: every reading keeps its ledger from
 > the split that made it, and a rank reads the readings at hand — the
 > re-drive and the retry described below are gone.
-
-**Ledgers are paid only by a rank.** A side keeps no ledger while it drives; a
-verdict that ranks builds both sides again keeping ledgers and drives them to
-where they stood, which reproduces them because a side's drive is a function of
-where it starts and where it stops. The common side drives with no floors to
-settle and nothing to record. Measured cost on the verdict path: +0.37 ns per
-character, median over the corpus rows; whole parses within the A/A noise band.
 
 Completed sides the rank cannot read, or reached through a guess inside a
 side, fork under every decider; no take is kept for them. The guess is settled
@@ -2887,3 +2923,25 @@ completions have no other consumer. Expansion files their families back.
 **The limit:** two unit arms stacked in one column (`root ::= u | x`,
 `u ::= w`) refuse the second step and stay quadratic, correctly.
 
+## Two benchmark cases parse lists of messages, chosen by the base alone (2026-12-31)
+
+**Decision:** a benchmark case may carry `Messages`, and its rows then parse
+every message of a list in turn through `CompiledGrammar.parse`. `vyx-mixed`
+holds unlike packets of 1 to 12 lines, `vyx-long` one line kind over 16 and 64.
+The lists are what the comparison base's predictive engine answers as Earley
+does, one list for the plain grammar and one under `@lexical`.
+
+**Why:** the `vyx` row repeats four line kinds in one packet and hardly ever
+meets an ambiguity. It read 1.4% slower on a branch whose mixed packets took
+half as long again, and nothing in the gate said so.
+
+**Why the base chooses:** a list both revisions must answer leaves out every
+answer the head lost, which is the loss worth seeing. A packet the head declines
+stays in and pays for its Earley run.
+
+**Why two cases:** a declined packet of 64 lines costs hundreds of times what a
+short one does. In one sum it would hide any change to the rest.
+
+**What they do not say:** a gain shows in neither, and half of the packets use
+escaped line ends by choice, so neither is an average over vyx. The how is in
+`tools/benchmark/cases/README.md`.

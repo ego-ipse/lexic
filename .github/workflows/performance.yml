@@ -7,122 +7,57 @@ permissions:
   contents: read
 
 jobs:
-  vyx:
-    name: vyx ${{ matrix.row }} runner ${{ matrix.runner }}
+  proof:
+    name: ${{ matrix.grammar }} · ${{ matrix.arm }} against main
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 60
     env:
       PYTHON_GIL: "0"
       LEXIC_REQUIRE_FREE_THREADED: "1"
     strategy:
       fail-fast: false
       matrix:
-        row: [lexic-pda, lexic-lex, lexic-lex-ns, lexic-mt]
-        runner: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        grammar: [vyx-mixed, vyx-long]
+        arm:
+          - 800fc6d9e1ca1c498fb5527c2bb3dfb4778c13c7
+          - c4049d2e44af2a6a0a26d146d1d14f15374c9bac
+          - 7f3afb8bcdb3465e15df12e9024747cf56fb2473
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
-          path: head
+          path: tools-tree
 
       - uses: astral-sh/setup-uv@v10.0.1
         with:
           python-version: "3.14t"
 
       - name: Install the locked development environment
-        working-directory: head
+        working-directory: tools-tree
         run: uv sync --locked --group dev
 
-      - name: Lay out the five trees with one measurement protocol
-        working-directory: head
+      - name: Lay out main and the arm, both under the new benchmark
+        working-directory: tools-tree
         shell: bash
         run: |
           set -euo pipefail
-          while read -r name sha; do
-            mkdir -p "../trees/$name"
-            git archive "$sha" | tar -x -C "../trees/$name"
-            uv run python -m tools.benchmark.measurement.copy "../trees/$name" </dev/null
-          done <<'TREES'
-          mainA 800fc6d9e1ca1c498fb5527c2bb3dfb4778c13c7
-          mainB 800fc6d9e1ca1c498fb5527c2bb3dfb4778c13c7
-          old c4049d2e44af2a6a0a26d146d1d14f15374c9bac
-          crash 2588af7b8fb12f0b15e383005e2b7ad9cd4993cf
-          new 5ac8b10de9146d5c095d0996222d41571d275194
-          TREES
+          for pair in "base 800fc6d9e1ca1c498fb5527c2bb3dfb4778c13c7" "arm ${{ matrix.arm }}"; do
+            read -r name sha <<<"$pair"
+            mkdir -p "../$name"
+            git archive "$sha" | tar -x -C "../$name"
+            uv run python -m tools.benchmark.measurement.copy "../$name" </dev/null
+          done
 
-      - name: Time the trees
-        working-directory: head
-        shell: bash
+      - name: Compare
+        working-directory: tools-tree
         run: |
-          uv run python -u -m tools.benchmark.trees_run \
-            --row ${{ matrix.row }} --passes 48 \
-            --out ../r6-${{ matrix.row }}-${{ matrix.runner }}.json \
-            mainA=../trees/mainA mainB=../trees/mainB old=../trees/old \
-            crash=../trees/crash new=../trees/new
+          uv run python -u -m tools.benchmark.compare \
+            --base-root ../base --head-root ../arm \
+            --only ${{ matrix.grammar }} --json ../ab.json
 
       - uses: actions/upload-artifact@v7.0.1
         if: always()
         with:
-          name: r6-${{ matrix.row }}-${{ matrix.runner }}
-          path: r6-${{ matrix.row }}-${{ matrix.runner }}.json
-          if-no-files-found: error
-
-  rank:
-    name: ${{ matrix.row }} runner ${{ matrix.runner }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    env:
-      PYTHON_GIL: "0"
-      LEXIC_REQUIRE_FREE_THREADED: "1"
-    strategy:
-      fail-fast: false
-      matrix:
-        row: [rank-plain, rank-lexical]
-        runner: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          fetch-depth: 0
-          path: head
-
-      - uses: astral-sh/setup-uv@v10.0.1
-        with:
-          python-version: "3.14t"
-
-      - name: Install the locked development environment
-        working-directory: head
-        run: uv sync --locked --group dev
-
-      - name: Lay out the five trees with one measurement protocol
-        working-directory: head
-        shell: bash
-        run: |
-          set -euo pipefail
-          while read -r name sha; do
-            mkdir -p "../trees/$name"
-            git archive "$sha" | tar -x -C "../trees/$name"
-            uv run python -m tools.benchmark.measurement.copy "../trees/$name" </dev/null
-          done <<'TREES'
-          mainA 800fc6d9e1ca1c498fb5527c2bb3dfb4778c13c7
-          mainB 800fc6d9e1ca1c498fb5527c2bb3dfb4778c13c7
-          old c4049d2e44af2a6a0a26d146d1d14f15374c9bac
-          crash 2588af7b8fb12f0b15e383005e2b7ad9cd4993cf
-          new 5ac8b10de9146d5c095d0996222d41571d275194
-          TREES
-
-      - name: Time the trees
-        working-directory: head
-        shell: bash
-        run: |
-          uv run python -u tools/benchmark/rank_texts.py \
-            --seat ${{ matrix.row }} --passes 48 --texts tools/benchmark/rank_texts.json \
-            --out ../r6x-${{ matrix.row }}-${{ matrix.runner }}.json \
-            mainA=../trees/mainA mainB=../trees/mainB old=../trees/old \
-            crash=../trees/crash new=../trees/new
-
-      - uses: actions/upload-artifact@v7.0.1
-        if: always()
-        with:
-          name: r6x-${{ matrix.row }}-${{ matrix.runner }}
-          path: r6x-${{ matrix.row }}-${{ matrix.runner }}.json
-          if-no-files-found: error
+          name: ab-${{ matrix.grammar }}-${{ matrix.arm }}
+          path: ab.json
+          if-no-files-found: warn

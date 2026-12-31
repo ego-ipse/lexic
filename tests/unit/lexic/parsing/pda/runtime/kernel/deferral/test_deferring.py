@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import pytest
 
+from lexic.parsing.pda.compiler.program.deferral import Deferral
 from lexic.parsing.pda.core.errors import PdaFail
 from lexic.parsing.pda.runtime.kernel.deferral.deferring import Deferring
 from lexic.parsing.pda.runtime.kernel.deferral.parks import Park
@@ -55,7 +56,26 @@ def test_a_take_whose_span_crosses_a_candidate_is_parked() -> None:
     kern, _model = watched(compiled, product, "<ab\\n1>")
     assert [(p.pos, p.end, p.iteration) for p in kern.parks_made] == [(1, 5, False)]
     (park,) = kern.parks_made
-    assert park.loopback == product.pda.program.deferral.loopbacks[0]
+    deferral = product.pda.program.deferral
+    assert isinstance(deferral, Deferral)
+    assert park.loopback == deferral.loopbacks[0]
+
+
+def test_a_run_over_a_cut_text_holds_no_candidate() -> None:
+    """The stop at 3 heads the loopback in the whole text. Cut before it, the
+    text has no character there, and no take of that run is parked."""
+    compiled, product = built(SEPARATED, "cut-text")
+    kern, _model = watched(compiled, product, "<ab\\n1>")
+    deferral = product.pda.program.deferral
+    assert isinstance(deferral, Deferral)
+    fresh = Watching(product.pda, "<ab\\n1>", compiled.product.executor)
+    fresh.state.wins, fresh.state.wi = kern.state.wins, 0
+    fresh.state.owned.shared = False
+    assert fresh.state.wins[0] == 3
+    assert fresh.has_candidate(5, deferral.loopbacks[0])
+    fresh.text = fresh.text[:2]
+    fresh.in_cut_text()
+    assert not fresh.has_candidate(5, deferral.loopbacks[0])
 
 
 def test_only_a_span_that_holds_a_candidate_is_parked() -> None:
@@ -152,7 +172,7 @@ RANKED_ARMS = (
 and an arm's sub-run carries a park into its side's lane."""
 
 
-@pytest.mark.parametrize("text", [";ab", ";aba", ";ab;"])
+@pytest.mark.parametrize("text", [";ab", ";aba", ";ab;ab"])
 def test_a_ranked_arms_park_settles_its_floor_bare(text: str) -> None:
     """The arm's lane is seeded naming the arm; resumed, the arm's floor
     settles bare — the outcome stands, no entry tried or audited again — and
@@ -238,9 +258,9 @@ def test_a_lane_is_recorded_under_its_reading_once() -> None:
     lineage = vars(Deferring)["_lineage"]
     lineage(kern, reading, lane)
     lineage(kern, reading, lane)
-    assert len(kern.state.set.lineages) == 1
+    assert len(kern.state.set.lineages.waiting) == 1
     lineage(kern, reading, [])
-    assert len(kern.state.set.lineages) == 2
+    assert len(kern.state.set.lineages.waiting) == 2
 
 
 def test_a_side_driven_outside_a_step_leaves_no_lineage() -> None:
@@ -254,3 +274,42 @@ def test_a_side_driven_outside_a_step_leaves_no_lineage() -> None:
     assert not kern.counts["outside death, lineage"], kern.counts
     assert isinstance(got, PdaFail)
     assert classify(compiled, product, text).kind == "DECLINED_REFUSED"
+
+
+def test_a_merged_reading_lives_while_the_one_kept_does() -> None:
+    """The lanes waiting on a merged reading's path are due once nothing goes
+    on from it nor from the reading kept in its place, however often that one
+    merged in turn."""
+    compiled, product = built(SEPARATED, "merged-lives")
+    kern = Watching(product.pda, "<a>", compiled.product.executor)
+    lineages = kern.state.set.lineages
+    gone, kept, last = (0, 1), (1, 0), (2,)
+    waiting = Strand(completed_side(3, []), (0,), ((),), ())
+    lineages.waiting.append((waiting, []))
+    lineages.met += [(gone, kept), (kept, last)]
+    survivor = Strand(completed_side(3, []), (*last, 1), ((), ()), ())
+    beside = Strand(completed_side(3, []), (3,), ((),), ())
+    whole = {(2,), (2, 1), (1,), kept, (0,), gone, (3,)}
+    assert lineages.living([survivor, beside], 3) == whole
+    assert lineages.living([], 3) == set()
+    assert lineages.living([beside], 3) == {(3,)}
+
+
+def test_a_set_on_one_side_leaves_no_stop_of_the_other_waiting() -> None:
+    """Where every reading stands on one side of the set's own choice, a
+    reading of the other side that merged into one of them no longer lives in
+    it: its stops are due before the set settles. They are not once every
+    reading has read the whole text; one that has not keeps them due."""
+    compiled, product = built(SEPARATED, "one-side")
+    kern = Watching(product.pda, "<a>", compiled.product.executor)
+    lineages = kern.state.set.lineages
+    lineages.met += [((1, 0), (0, 1)), ((0, 0), (0, 1))]
+    behind, through = completed_side(2, []), completed_side(3, [])
+    kept = Strand(behind, (0, 1), ((), ()), ())
+    other = Strand(behind, (2,), ((),), ())
+    done = Strand(through, (0, 1), ((), ()), ())
+    mine, everyone = {(0,), (0, 1), (0, 0)}, {(0,), (0, 1), (0, 0), (1,), (1, 0)}
+    assert lineages.living([kept], 3) == mine
+    assert lineages.living([kept, other], 3) == {*everyone, (2,)}
+    assert lineages.living([done], 3) == everyone
+    assert lineages.living([kept, done], 3) == mine

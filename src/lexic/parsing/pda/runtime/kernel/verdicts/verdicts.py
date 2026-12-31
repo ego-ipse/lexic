@@ -109,8 +109,8 @@ class Verdicts[Carry](LiveSet[Carry]):
                 return True  # stopping is dead: taking is forced
             raise self._split(
                 [
-                    self._side(arm, i, pos, None, self._recording()),
-                    self._side(arm, i, pos, got, self._recording()),
+                    self._side(arm, i, pos, None),
+                    self._side(arm, i, pos, got),
                 ],
                 pos,
             )
@@ -139,8 +139,7 @@ class Verdicts[Carry](LiveSet[Carry]):
         live = [end for end in ends[:-1] if not self._stop_dead(arm, i, end)]
         if not live:
             return ends[-1]
-        record = self._recording()
-        sides = [self._side(arm, i, end, None, record) for end in (*live, ends[-1])]
+        sides = [self._side(arm, i, end, None) for end in (*live, ends[-1])]
         raise self._split(sides, both.pos)
 
     def _stop_dead(self, arm: FlatArm, i: int, pos: int) -> bool:
@@ -174,15 +173,14 @@ class Verdicts[Carry](LiveSet[Carry]):
         text = self.text
         verdict, opt = arm_rest_scan(arm, i, text, pos)
         if verdict == REST_ASCEND:
-            char = text[pos : pos + 1]
             for frame in self.stack[-2::-1]:
-                at = frame.suspended()
-                verdict, seen = arm_rest_scan(frame.arm, at, text, pos)
-                if not opt:  # once an optional admit is seen, no other changes it
-                    # A further iteration of the item it stands in is a stop side too.
-                    opt = seen or (
-                        frame.arm.his[at] != 1 and item_admits(frame.arm, at, char)
-                    )
+                held, at = frame.arm, frame.suspended()
+                verdict, seen = arm_rest_scan(held, at, text, pos)
+                # A further iteration of the item it stands in is a stop side too.
+                if seen:
+                    opt = True
+                elif held.his[at] != 1 and not opt:
+                    opt = item_admits(held, at, text[pos : pos + 1])
                 if verdict != REST_ASCEND:
                     break
         if verdict == REST_ADMITS_HARD:
@@ -220,7 +218,7 @@ class Verdicts[Carry](LiveSet[Carry]):
         return STOP_FORCED if kept == 0 else TAKE
 
     def _rank(self, stop: Side, take: Side) -> int:
-        """Two sides keeping ledgers, ranked as the gated engine ranks them:
+        """Two sides, ranked by their ledgers as the gated engine ranks them:
         the shallowest frame whose carving differs, at its first differing step.
 
         Frames the fork copied that completed at one position on both sides
@@ -332,8 +330,8 @@ class Verdicts[Carry](LiveSet[Carry]):
         """The rank by where the child at depth ``child`` completed on the two
         sides — an iteration of a loop unless ``whole`` — at a convergence at
         ``at``. An iteration that ends at the boundary is zero-width unless the
-        boundary's loop took something, or a frame from the child up passed a
-        terminal it had to read."""
+        boundary's loop took something, or a frame from the child up passed an
+        item that had to read text."""
         if UNSEEN in ends or ends == (PENDING, PENDING):
             return FORKED
         if not whole and not self._takes_longest():
@@ -342,7 +340,7 @@ class Verdicts[Carry](LiveSet[Carry]):
             not whole
             and ends[0] == self.pos
             and not self.stack[-1].count
-            and not any(_read_a_terminal(frame) for frame in self.stack[child:])
+            and not any(_read_text(frame) for frame in self.stack[child:])
         ):
             return FORKED
         if PENDING in ends:
@@ -414,10 +412,7 @@ class Verdicts[Carry](LiveSet[Carry]):
             if two.refused:  # a refused end is no child: no value to rank
                 raise two
             raise self._split(
-                [
-                    self._extent_side(k, end, values, self._recording())
-                    for end, values in self._picks(two)
-                ],
+                [self._extent_side(k, end, values) for end, values in self._picks(two)],
                 self.pos,
             )
         end, values = self._kept_end(two, partial(self._extent_side, k))
@@ -445,14 +440,13 @@ class Verdicts[Carry](LiveSet[Carry]):
         if self._caches.probing:  # inside a set: the reading splits
             if two.refused:  # a refused end is no child: no value to rank
                 raise two
-            record = self._recording()
             ends = [
-                self._iteration_side((arm, i, pos), end, values, record)
+                self._iteration_side((arm, i, pos), end, values)
                 for end, values in self._picks(two)
             ]
             if self._stop_dead(arm, i, pos):
                 raise self._split(ends, pos)
-            raise self._split([self._side(arm, i, pos, None, record), *ends], pos)
+            raise self._split([self._side(arm, i, pos, None), *ends], pos)
         end, values = self._kept_end(two, partial(self._iteration_side, (arm, i, pos)))
         return pos + end, values
 
@@ -522,11 +516,19 @@ def _whole_run(frame: Frame[Any], pos: int) -> bool:
     )
 
 
-def _read_a_terminal(frame: Frame) -> bool:
-    """Whether ``frame`` passed a mandatory literal or class, so its span so
-    far is not empty."""
+def _read_text(frame: Frame) -> bool:
+    """Whether ``frame`` passed a mandatory item that reads text: a literal, a
+    class, or a reference to a clone with no arm that matches nothing (its
+    ``default``). Its span so far is then not empty."""
     arm = frame.arm
     return any(
-        arm.los[j] > 0 and arm.kinds[j] in TERMINAL_OPS
+        arm.los[j] > 0
+        and (
+            arm.kinds[j] in TERMINAL_OPS
+            or (
+                isinstance(arm.payloads[j], FlatClone)
+                and arm.payloads[j].default is None
+            )
+        )
         for j in range(frame.suspended())
     )

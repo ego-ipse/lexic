@@ -25,6 +25,7 @@ from lexic.parsing.pda.runtime.kernel.verdicts.floors import (
     Floors,
     next_stop,
     pending,
+    reopen,
 )
 from tests.unit.lexic.parsing.pda.runtime.flat_support import flat_arm, flat_clone
 from tests.unit.lexic.parsing.pda.runtime.kernel.verdicts.side_support import (
@@ -426,13 +427,13 @@ def test_an_audited_entry_floor_resumes_its_audit(monkeypatch) -> None:
     """An entry the attempt was auditing resumes the audit, and what the audit
     commits ends at the cursor."""
     kern, _caches = _kernel(monkeypatch, depth=3)
-    resumed: list[tuple[object, object]] = []
+    resumed: list[tuple[object, object, object]] = []
     monkeypatch.setattr(
-        PdaKernel, "_resume_audit", lambda _s, entry, got: resumed.append((entry, got))
+        PdaKernel, "_resume_audit", lambda _s, *asked: resumed.append(asked)
     )
     entry = (_entry_clone(flat_clone()), [], 0, (4, ["won"]), None)
     assert SETTLE_FLOOR(kern, (1, 2, [], [], None, entry), None) is True
-    assert resumed == [(entry, None)]
+    assert resumed == [(entry, (4, ["won"]), None)]
 
 
 def _auditing(monkeypatch, contested: bool) -> dict[str, list[tuple[object, ...]]]:
@@ -476,7 +477,7 @@ def test_a_resumed_audit_contests_the_entry_then_commits(
     sub = flat_clone()
     clone, out, won = _entry_clone(sub), ["before"], (4, ["won"])
     log = _auditing(monkeypatch, contested)
-    RESUME_AUDIT(kern, (clone, out, 0, won, [(3, ["r0"])]), got)
+    RESUME_AUDIT(kern, (clone, out, 0, won, [(3, ["r0"])]), won, got)
     assert log["contest"] == ([] if got is None else [(sub, won, got, clone)])
     assert log["audit"] == [(clone, 0, won, rivals)]
     assert log["arm"] == [(won, AUDITED, out)]
@@ -495,7 +496,8 @@ def test_a_resumed_audit_that_suspends_names_where_its_arm_splices(
     up.floors.append((3, 2, [], [], None, (inner, None, 0, None, None)))
     monkeypatch.setattr(PdaKernel, "_settle_arm", lambda *_a: _raise(up))
     with pytest.raises(Suspended) as raised:
-        RESUME_AUDIT(kern, (clone, out, 0, (4, ["won"]), None), None)
+        won = (4, ["won"])
+        RESUME_AUDIT(kern, (clone, out, 0, won, None), won, None)
     assert raised.value is up
     assert up.floors == [(3, 2, [], [], None, (inner, out, 0, None, None))]
 
@@ -727,3 +729,21 @@ def test_taking_a_floor_keeps_records_not_its_own(monkeypatch, entry_won) -> Non
     caches.audits.append(other)
     TAKEN(kern, [(1, 2, [], [], None, (clone, [], 0, entry_won, None))])
     assert caches.audits == [other]
+
+
+@pytest.mark.parametrize(("deep", "ledger"), [(1, [7, PENDING, UNSEEN]), (4, None)])
+def test_a_run_again_sub_run_keeps_ledger_and_copies_covering_the_same_frames(
+    deep: int, ledger: list[int] | None
+) -> None:
+    """From the floor on, the frames run again are pending and are the copies;
+    a copied frame past them stays covered, unseen. Cut to a shorter stack the
+    ledger once left its copies behind, and a later split read past its end."""
+    copies = _frames(3)
+    gone = copies[2]
+    stack = [copies[0], *_frames(deep)]
+    ends = [7, 5, 4]
+    reopen(ends, copies, stack, 1)
+    assert ends == (ledger or [7, *[PENDING] * deep])
+    assert copies[: len(stack)] == stack
+    assert copies[len(stack) :] == ([gone] if deep == 1 else [])
+    assert len(ends) == len(copies)

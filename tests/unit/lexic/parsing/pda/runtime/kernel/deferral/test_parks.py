@@ -23,8 +23,12 @@ from lexic.parsing.pda.runtime.build import Frame
 from lexic.parsing.pda.runtime.kernel.deferral.parks import (
     DeferralState,
     Drained,
+    DrainedKey,
+    DrainedPrefix,
+    Lineages,
     Owned,
     Park,
+    ParkKey,
     ParkMemo,
     SideContext,
     audit_state,
@@ -34,11 +38,13 @@ from lexic.parsing.pda.runtime.kernel.deferral.parks import (
     inflight,
     names,
     park_key,
+    rolled_back,
     side_context,
     signature,
     snapshot,
 )
-from lexic.parsing.pda.runtime.kernel.verdicts.floors import SPANNED
+from lexic.parsing.pda.runtime.kernel.verdicts.floors import PENDING, SPANNED
+from lexic.parsing.pda.runtime.kernel.verdicts.liveset import Level
 from tests.unit.lexic.parsing.pda.runtime.flat_support import flat_arm, flat_clone
 from tests.unit.lexic.parsing.pda.runtime.kernel.deferral.deferral_support import (
     Values,
@@ -220,6 +226,24 @@ def test_copies_of_a_forked_frame_carry_the_fork_chains_prefix() -> None:
     assert copy.sinks[0] == ["v1", "v2", "f1", "f2"]
 
 
+@pytest.mark.parametrize("own", [[], ["f1"]], ids=["none-of-its-own", "one"])
+def test_copies_of_a_fork_built_since_hold_what_it_held_at_the_park(
+    own: list[str],
+) -> None:
+    """The fork is built after the park: its inherited values stand in front of
+    its own from then on, and the cap still counts its own. Counted from the
+    new front, the park gave back fewer values than it had been made with."""
+    stack, _out = _stack()
+    fork = frames_copy(stack[:1])[0]
+    _slot(fork, 0).extend(own)
+    snap, chain = snapshot([fork], None, (), None)
+    park = Park(snap, 3, 8, False, 0, 0, LOOPBACK, chain, (), ParkMemo(None))
+    _slot(fork, 0).append("late")
+    fork.adopt_inherited()
+    assert _slot(fork, 0) == ["v1", "v2", *own, "late"]
+    assert _slot(copies(park, False, {})[0], 0) == ["v1", "v2", *own]
+
+
 def test_copies_fill_the_remap_with_the_copied_containers() -> None:
     """A caller holding a list off the stack finds its copy by the original's id."""
     stack, out = _stack()
@@ -262,7 +286,7 @@ def test_a_park_key_is_read_once_off_the_snapshot() -> None:
         False,
     )
     assert park_key(park) is key
-    sided = Park(*park[:9], ParkMemo(SideContext([], None, (), None, [], (), (), ())))
+    sided = park._replace(memo=ParkMemo(SideContext([], [], (), None, [], (), (), ())))
     assert park_key(sided)[4] is True
 
 
@@ -354,11 +378,13 @@ def test_the_drained_prefix_steps_an_iteration_owner_by_its_count() -> None:
 
 def test_a_memo_forked_for_a_lane_shares_what_was_read_but_not_its_stops() -> None:
     """The key and prefix are the park's; the candidates are the lane's own."""
-    side = SideContext([], None, (), None, [], (1,), (), ())
+    side = SideContext([], [], (), None, [], (1,), (), ())
     memo = ParkMemo(side)
-    memo.key, memo.prefix, memo.candidates = ("k",), ("p",), [9, 4]
+    key: ParkKey = (3, (0, ()), (), (), True)
+    prefix: DrainedPrefix = ((0, ()), (), (), ())
+    memo.key, memo.prefix, memo.candidates = key, prefix, [9, 4]
     forked = memo.fork([4])
-    assert (forked.key, forked.prefix, forked.side) == (("k",), ("p",), side)
+    assert (forked.key, forked.prefix, forked.side) == (key, prefix, side)
     assert forked.candidates == [4]
     assert memo.candidates == [9, 4]
     assert forked.ranked is None and memo.ranked is None
@@ -390,7 +416,10 @@ def test_the_deferral_state_starts_with_no_park_over_its_windows() -> None:
         "arm_parks",
         "alias",
         "resumed_at",
+        "shared",
     )
+    assert state.owned.shared is False
+    assert DeferralState([2], 10, True).owned.shared is True
     assert state.owned.kept is None and state.set.reading is None
     assert DeferralState([], 0).wins == [1]
 
@@ -445,16 +474,19 @@ def test_a_drained_state_arrived_at_is_carried_once() -> None:
     answers dead and is neither carried nor pinned."""
     drained = Drained()
     record, _watch = audit()
-    assert drained.arrive("k", (record,)) is False
-    assert drained.live == {"k": [0, False]}
-    assert drained.ctx == ["k"] and drained.sites == ["k"]
+    key: DrainedKey = (4, ((0, ()), (0,), (), (id(record),)))
+    gone: DrainedKey = (5, key[1])
+    assert drained.arrive(key, (record,)) is False
+    assert list(drained.live) == [key]
+    assert (drained.live[key].alive, drained.live[key].died) == (0, False)
+    assert drained.ctx == [key] and drained.sites == [key]
     assert drained.pins == [(record,)] and drained.pins[0][0] is record
-    assert drained.arrive("k", (record,)) is False
-    assert drained.ctx == ["k"] and drained.sites == ["k"]
+    assert drained.arrive(key, (record,)) is False
+    assert drained.ctx == [key] and drained.sites == [key]
     assert len(drained.pins) == 1
-    drained.dead.add("gone")
-    assert drained.arrive("gone", ()) is True
-    assert "gone" not in drained.live
+    drained.dead.add(gone)
+    assert drained.arrive(gone, ()) is True
+    assert gone not in drained.live
     assert len(drained.pins) == 1
 
 
@@ -558,18 +590,57 @@ def test_a_park_outside_a_side_carries_no_side() -> None:
 
 
 def test_a_park_inside_a_side_copies_what_the_side_will_change() -> None:
-    """The floors and the ledger are copied — the side drives on and changes
-    them — and the step, root and rank copies are the side's own; with no
+    """The floors, the ledger and the rank copies are copied — the side drives
+    on and changes them — and the step and root are the side's own; with no
     reading named the path is empty."""
     caches = KernelCaches()
     floors: list[Any] = [(1, 0, [], [], None, None)]
     ledger = [5, 7]
     root: list[Any] = []
-    side = ([], 3, None, root, floors, ledger, (), (0, 4))
+    ranked = _stack()[0]
+    side = ([], 3, None, root, floors, ledger, ranked, (0, 4))
     caches.side, caches.probing = side, 1
     context = side_context(caches, None)
     assert context is not None
     assert context.floors == floors and context.floors is not floors
     assert context.ledger == ledger and context.ledger is not ledger
+    assert context.copies == ranked and context.copies is not ranked
     assert context.step == (0, 4) and context.root is root
     assert (context.path, context.forks, context.levels) == ((), (), ())
+
+
+# ── a resumed iteration's ends ─────────────────────────────────────────
+
+
+def test_a_resumed_iteration_ends_at_its_stop_on_the_ledger() -> None:
+    """A take of ``3..8`` resumed at 6: its own frame, one below the owner's,
+    completed at 6. The splits keep what they froze: opened again there, a
+    rank took ``b;;ab`` and ``;b;ba`` for undecided."""
+    stack = _stack()[0]
+    levels = (Level(stack, 7, {0: (8, stack[0]), 1: (8, stack[1])}),)
+    ctx = SideContext([], [PENDING, 8], (), None, stack, (1,), ((),), levels)
+    got = rolled_back(ctx, _park(stack, depth=0, iteration=True), 6)
+    assert got.ledger == [PENDING, 6]
+    assert got.levels is levels
+    assert ctx.ledger == [PENDING, 8]
+
+
+def test_an_items_take_rolls_nothing_back() -> None:
+    """An item's span pushed no frame of its own."""
+    stack = _stack()[0]
+    kept = SideContext([], [PENDING, 8], (), None, stack, (1,), ((),), ())
+    assert rolled_back(kept, _park(stack, depth=0), 6) is kept
+
+
+def test_a_cut_is_left_to_the_readings_it_revived_and_no_other() -> None:
+    """A reading that goes on from a revival of this cut came through it; one
+    beside it, another cut and another state did not."""
+    lineages = Lineages()
+    key = park_key(_park(_stack()[0]))
+    lineages.taken[(key, 6)] = {(0, 1)}
+    assert lineages.came_through(key, 6, (0, 1))
+    assert lineages.came_through(key, 6, (0, 1, 1, 0))
+    assert not lineages.came_through(key, 6, (0,))
+    assert not lineages.came_through(key, 6, (1, 1))
+    assert not lineages.came_through(key, 7, (0, 1))
+    assert not Lineages().came_through(key, 6, (0, 1))

@@ -23,6 +23,7 @@ from lexic.parsing.pda.analysis.conflicts import (
     greedy_exact,
 )
 from lexic.parsing.pda.analysis.cursors import Notes, Site
+from lexic.parsing.pda.analysis.gates.kwindow import FOLLOW_LOOP_K
 from lexic.parsing.pda.analysis.taxonomy import AttemptSpec
 from lexic.parsing.pda.core.charsets import CharSet
 from lexic.parsing.pda.core.loopback import Loopback
@@ -204,10 +205,11 @@ def test_the_deferred_loopback_keeps_only_windows_a_head_starts() -> None:
     start no window keep none, and the loopback is windowless — every
     position a head stands at is a candidate, the reading that misses none."""
     analysis, _loopbacks = _deferred(_SEPARATED)
-    semi = deferred_loopback(analysis, "line", CharSet.from_chars(";"))
+    follows = analysis.follows.windows(FOLLOW_LOOP_K)
+    semi = deferred_loopback(follows, "line", CharSet.from_chars(";"))
     assert semi.chars == CharSet.from_chars(";")
     assert semi.windows == ()
-    both = deferred_loopback(analysis, "line", CharSet.from_chars("\\", ";"))
+    both = deferred_loopback(follows, "line", CharSet.from_chars("\\", ";"))
     assert both.chars == CharSet.from_chars("\\", ";")
     assert [cells[0] for cells, _ends in both.windows] == [CharSet.from_chars("\\")]
 

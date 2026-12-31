@@ -27,11 +27,11 @@ def live_kernel(text: str = "{}") -> PdaKernel:
     return PdaKernel(pda, text, compiled.executor)
 
 
-TOP: Frame[object] = Frame(flat_arm(1), [], flat_clone(), 0)
+TOP: Frame[str] = Frame(flat_arm(1), [], flat_clone(), 0)
 """A side's copy of the boundary's frame, for a side built by hand."""
 
 
-def completed_side(end: int, root: list[object]) -> Side:
+def completed_side[Carry](end: int, root: list[Carry]) -> Side:
     """A side that completed at ``end`` into ``root`` — empty stack, no
     sub-run left, every copied frame recorded."""
     return [], end, None, root, [], [], [TOP], ()
@@ -46,8 +46,6 @@ def meeting_tally(compiled, text: str, monkeypatch) -> dict[str, int]:
     tie raises — so the rank calls seen DURING a ``_met`` call separate
     agreement from difference, and the strand it returns says which way it
     kept: the take is the one whose path is the greater where the two parted.
-    A meeting that needed a rank on readings keeping no ledgers restarts its
-    set (``unrecorded``), and is met again.
     A drive seen during a meeting would mean a meeting drove on, which none
     may: two readings that meet share their future, so nothing is left to run.
     """
@@ -59,14 +57,13 @@ def meeting_tally(compiled, text: str, monkeypatch) -> dict[str, int]:
         "agree": 0,
         "ranked": 0,
         "tie": 0,
-        "unrecorded": 0,
         "took": 0,
         "drove": 0,
     }
     inside = {"depth": 0, "ranks": 0}
 
     def counting_met(self, one, other):
-        """`_met`, classifying which of its three answers it gave."""
+        """`_met`, classifying which of its answers it gave."""
         tally["meetings"] += 1
         inside["depth"] += 1
         inside["ranks"] = 0
@@ -74,9 +71,6 @@ def meeting_tally(compiled, text: str, monkeypatch) -> dict[str, int]:
             kept = met(self, one, other)
         except ProbeFork:
             tally["tie"] += 1
-            raise
-        except liveset.Unrecorded:
-            tally["unrecorded"] += 1
             raise
         finally:
             inside["depth"] -= 1

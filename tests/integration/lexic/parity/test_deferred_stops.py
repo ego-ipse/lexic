@@ -20,6 +20,7 @@ import pytest
 from lexic.compile import CompiledGrammar
 from lexic.exceptions import UnsupportedConstructError
 from lexic.parsing import trace
+from lexic.parsing.pda.compiler.program.deferral import Deferral
 from lexic.parsing.pda.compiler.program.flatten import FlatClone, all_clones, clone_arms
 from lexic.parsing.pda.core.errors import PdaFail, ProbeFork
 from lexic.parsing.pda.runtime.kernel import decisions
@@ -126,10 +127,7 @@ def test_the_fuzz_grammar_d_2_67_answers_as_earley(text: str) -> None:
 
 # ── D2: a merge keeps the loser's parks ────────────────────────────────
 
-MERGED = (
-    "!X:T %N L70< # \U000d36fc\U000f0b43\\n\u5004\U0009a421\U000e061b "
-    "\U000615c0\\n\U0007c2d1 \U0009b0f2\U0002f996 \U000c2cc1 >"
-)
+MERGED = '!P &c n:3 - -\\nb= k="q" >'
 """A packet whose readings meet at a boundary: the merge keeps one, the kept
 reading dies, and only a stop from the other's lane completes."""
 
@@ -204,6 +202,7 @@ def test_the_lexical_seats_runs_are_owned_at_the_frame_level() -> None:
         "scope-scalar[0]": {"scope-word"},
     }
     assert program.deferral is not None
+    assert isinstance(program.deferral, Deferral)
     assert program.deferral.withheld == ()
 
 
@@ -272,7 +271,7 @@ def test_a_withheld_repetition_still_answers_as_earley(text: str) -> None:
     both engines answer alike."""
     compiled, product = built(ENCLOSED, "e1")
     deferral = product.pda.program.deferral
-    assert deferral is not None and deferral.withheld
+    assert isinstance(deferral, Deferral) and deferral.withheld
     assert kernel_for(product.pda, text, KERNELS) is DeferringKernel
     assert _kind(compiled, product, text) == "EQUAL"
 

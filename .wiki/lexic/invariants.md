@@ -117,7 +117,10 @@ These live in `resources/ground_truth/`. All integration and property tests run 
 
 A fork's frames carry `inherited`, and `adopt_inherited` prepends the values of
 the whole chain (`Frame.inherited_prefix`, oldest first), so a fork of a fork
-builds with every origin's values and writes to none of them.
+builds with every origin's values and writes to none of them. A frame that is
+built lets go of its origin, so a park keeps each frame's origin beside its sink
+lengths (`Snapshot.origins`): the lengths count the frame's own values, which
+stand behind the inherited ones once it is built.
 
 A both-viable boundary inside a live set's reading never resolves greedily: the
 reading splits (`liveset.Split`), its children built where it stood, and an
@@ -134,7 +137,8 @@ at the bottom owns its root.
 A meeting ranks the readings at the split where they parted, on ledgers kept
 from that split through every split since (`Level.done` freezes each frame as
 it completes); a split whose frames both rolled back is passed over for the
-next one both took.
+next one both took. They parted at the first split they took different ways, or
+one way to different ends.
 
 ## Sub-run depth costs no Python frame past the in-place depth, and changes no answer
 
