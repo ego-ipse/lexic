@@ -226,6 +226,24 @@ def test_copies_of_a_forked_frame_carry_the_fork_chains_prefix() -> None:
     assert copy.sinks[0] == ["v1", "v2", "f1", "f2"]
 
 
+@pytest.mark.parametrize("own", [[], ["f1"]], ids=["none-of-its-own", "one"])
+def test_copies_of_a_fork_built_since_hold_what_it_held_at_the_park(
+    own: list[str],
+) -> None:
+    """The fork is built after the park: its inherited values stand in front of
+    its own from then on, and the cap still counts its own. Counted from the
+    new front, the park gave back fewer values than it had been made with."""
+    stack, _out = _stack()
+    fork = frames_copy(stack[:1])[0]
+    _slot(fork, 0).extend(own)
+    snap, chain = snapshot([fork], None, (), None)
+    park = Park(snap, 3, 8, False, 0, 0, LOOPBACK, chain, (), ParkMemo(None))
+    _slot(fork, 0).append("late")
+    fork.adopt_inherited()
+    assert _slot(fork, 0) == ["v1", "v2", *own, "late"]
+    assert _slot(copies(park, False, {})[0], 0) == ["v1", "v2", *own]
+
+
 def test_copies_fill_the_remap_with_the_copied_containers() -> None:
     """A caller holding a list off the stack finds its copy by the original's id."""
     stack, out = _stack()

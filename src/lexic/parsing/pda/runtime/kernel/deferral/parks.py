@@ -107,6 +107,8 @@ class Snapshot[Carry](NamedTuple):
     """The stack as it stood when a park was made, by reference.
 
     :ivar frames: The ORIGINAL frames, bottom first — never copied here.
+    :ivar origins: The frame each was forked from then, or ``None``: a frame
+        that is built takes its inherited values and lets go of it.
     :ivar scalars: Each frame's :data:`Scalar` then.
     :ivar caps: Each frame's sink lengths then (:data:`Caps`).
     :ivar outs: Each frame's ``out`` length then.
@@ -118,6 +120,7 @@ class Snapshot[Carry](NamedTuple):
     """
 
     frames: list[Frame[Carry]]
+    origins: list[Frame[Carry] | None]
     scalars: tuple[Scalar, ...]
     caps: Caps
     outs: list[int]
@@ -262,7 +265,15 @@ def snapshot[Carry](
     if floors:
         chain += [floor[2] for floor in floors]
     snap = Snapshot(
-        list(stack), tuple(scalars), caps, outs, marks, tags, audits, routes
+        list(stack),
+        [frame.inherited for frame in stack],
+        tuple(scalars),
+        caps,
+        outs,
+        marks,
+        tags,
+        audits,
+        routes,
     )
     return snap, chain
 
@@ -317,8 +328,8 @@ def copies[Carry](
     cut to the park-time length."""
     snap = park.snap
     forked = frames_copy(snap.frames, recording, remap)
-    for copy, orig, scalar, caps, mark in zip(
-        forked, snap.frames, snap.scalars, snap.caps, snap.marks
+    for copy, orig, origin, scalar, caps, mark in zip(
+        forked, snap.frames, snap.origins, snap.scalars, snap.caps, snap.marks
     ):
         copy.i, copy.count = scalar[0], scalar[1]
         if scalar[2] is not None and copy.ends is not None:
@@ -328,20 +339,25 @@ def copies[Carry](
         if caps is None:
             copy.sinks = None  # the original grew sinks after the park
         elif copy.sinks is not None:
-            _cut_sinks(copy, orig, caps)
+            _cut_sinks(copy, orig, origin, caps)
         copy.inherited = None
     return forked
 
 
 def _cut_sinks[Carry](
-    copy: Frame[Carry], orig: Frame[Carry], caps: list[int | None]
+    copy: Frame[Carry],
+    orig: Frame[Carry],
+    origin: Frame[Carry] | None,
+    caps: list[int | None],
 ) -> None:
     """Each open sink slot of ``copy`` given the values it held at park time:
-    the fork chain's prefix, then the original's own values cut to the cap."""
+    the prefix of ``origin``'s chain, then the original's own values cut to the
+    cap. An original built since holds that prefix in front of its own values
+    (:meth:`~lexic.parsing.pda.runtime.build.Frame.adopt_inherited`)."""
     sinks = copy.sinks
     if sinks is None:
         return
-    deeper = orig.inherited
+    adopted = origin is not None and orig.inherited is None
     own_sinks = orig.sinks or ()
     for at, slot in enumerate(sinks):
         cap = caps[at] if at < len(caps) else None
@@ -350,9 +366,10 @@ def _cut_sinks[Carry](
             continue
         if slot is None:
             continue
-        prefix = deeper.inherited_prefix(at) if deeper is not None else []
+        prefix = origin.inherited_prefix(at) if origin is not None else []
         own = own_sinks[at] if at < len(own_sinks) else None
-        slot[:0] = [*prefix, *own[:cap]] if own else prefix
+        start = len(prefix) if adopted else 0
+        slot[:0] = [*prefix, *own[start : start + cap]] if own else prefix
 
 
 def before_take[Carry](

@@ -11,7 +11,10 @@ from __future__ import annotations
 
 import pytest
 
+from lexic.ir import IrSelf
 from lexic.parsing.pda.core.errors import ProbeFork
+from lexic.parsing.pda.runtime.build import Frame
+from lexic.parsing.pda.runtime.kernel.deferral import deferring, resume
 from lexic.parsing.pda.runtime.kernel.deferral.deferring import Deferring
 from lexic.parsing.pda.runtime.kernel.kernel import KERNELS, kernel_for
 from lexic.parsing.products import model_product
@@ -416,6 +419,45 @@ y ::= "a"+
 z ::= [ab]*
 """
     assert _relation(grammar, "bbb;ab") == "EQUAL"
+
+
+def test_a_resume_gets_the_values_its_park_was_made_with(monkeypatch) -> None:
+    """In ``abba;`` a side builds a frame a park in it holds, and dies: the
+    stop resumed from that park, in the item after, starts from the values the
+    first item had at the park. It got none, which no answer shows here."""
+    held: dict[int, list[list[IrSelf]]] = {}
+    compared: list[tuple[list[IrSelf], list[IrSelf]]] = []
+    snapshot, copies = deferring.snapshot, resume.copies
+
+    def recording(stack, *rest):
+        snap, chain = snapshot(stack, *rest)
+        held[id(snap)] = [_first_values(frame) for frame in stack]
+        return snap, chain
+
+    def checking(park, *rest):
+        forked, snap = copies(park, *rest), park.snap
+        for depth, values in enumerate(held[id(snap)]):
+            if snap.origins[depth] is None or snap.frames[depth].inherited is not None:
+                continue  # no fork, or not built since
+            compared.append((_first_values(forked[depth]), values))
+        return forked
+
+    monkeypatch.setattr(deferring, "snapshot", recording)
+    monkeypatch.setattr(resume, "copies", checking)
+    grammar = """root ::= q* s*
+q ::= "a" s* | r+
+r ::= "b"
+s ::= [ab]+
+"""
+    compiled, product = built(grammar, "park-values")
+    watched(compiled, product, "abba;")
+    assert any(want for _got, want in compared)
+    assert all(got == want for got, want in compared)
+
+
+def _first_values(frame: Frame[IrSelf]) -> list[IrSelf]:
+    """What ``frame``'s first item holds, down the frame's fork chain."""
+    return frame.inherited_prefix(0)
 
 
 def test_an_undecidable_question_in_a_stops_run_is_no_death() -> None:

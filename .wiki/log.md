@@ -6,6 +6,11 @@
 at a boundary to different ends parted there. A resumed stop asks its boundary
 again, and the same way then ends elsewhere.
 
+## A park keeps where its frames were forked from (2026-12-31)
+
+`invariants.md`: a park's sink lengths count a frame's own values, and a frame
+built since holds its inherited values in front of them.
+
 ## A many-production root is compared at its own end (2026-12-17)
 
 `decisions.md` gains the entry: `_sibling_roots` reads the start symbol's
