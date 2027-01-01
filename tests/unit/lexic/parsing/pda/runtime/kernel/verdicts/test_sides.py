@@ -28,7 +28,8 @@ from lexic.parsing.pda.runtime.kernel.decisions import Attempting
 from lexic.parsing.pda.runtime.kernel.kernel import NestingKernel, PdaKernel
 from lexic.parsing.pda.runtime.kernel.verdicts import sides
 from lexic.parsing.pda.runtime.kernel.verdicts.floors import SPANNED, Floors
-from lexic.parsing.pda.runtime.kernel.verdicts.liveset import LiveSet, Split
+from lexic.parsing.pda.runtime.kernel.verdicts.liveset import LiveSet
+from lexic.parsing.pda.runtime.kernel.verdicts.readings import Split
 from lexic.parsing.pda.runtime.kernel.verdicts.sides import (
     Sides,
     descending,

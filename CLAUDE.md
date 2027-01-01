@@ -414,12 +414,15 @@ src/lexic/
             deferring.py           Deferring — the park points, death sites and live-set lanes on the kernel's attempt and span paths
           verdicts/                Boundary decisions — the verdict, the sides it is asked on, and what settles them
             __init__.py            the group's package marker
-            endings.py             Endings — where a stack's frames end, and which way of a boundary ends them later
             floors.py              Floors — attempt sub-runs settled where their frames drain back to, as their caller would
             liveset.py             The live set — the readings a boundary carries forward, pruned, merged and ranked
+            readings.py            Readings — one way of a boundary as far as driven, and how two of them compare
             sides.py               Boundary sides — the stack copies a verdict is asked on, and the sub-runs they settle
             verdicts.py            The boundary verdict — take, stop or fork, ranked by the decider
-            witness.py             The witness — a boundary's last way driven to the text's end, for a set past its bounds
+            witness/               The witness — a boundary's last way driven to the text's end, and what it proves
+              __init__.py          the group's package marker
+              endings.py           Endings — where a stack's frames end, and which way of a boundary ends them later
+              witness.py           The witness — the one drive a live set settles on, and the choices it hands on
           execution.py             Leaf execution, island delegation, and completion
           kernel.py                The parse entry — the kernel family, picked per program and per text; `pda_model`
 tests/

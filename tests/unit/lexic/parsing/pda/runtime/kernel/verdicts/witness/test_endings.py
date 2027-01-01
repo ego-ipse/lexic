@@ -1,4 +1,4 @@
-"""Tests for lexic.parsing.pda.runtime.kernel.verdicts.endings — where an open
+"""Tests for lexic.parsing.pda.runtime.kernel.verdicts.witness.endings — where an open
 frame's item must end, and which way ends a frame later."""
 
 from __future__ import annotations
@@ -18,13 +18,13 @@ from lexic.parsing.pda.compiler.program.opcodes import (
 from lexic.parsing.pda.core.scanner import SG_MATCH, Recognizer, ScanGate
 from lexic.parsing.pda.runtime.admission import Boundary, Choice
 from lexic.parsing.pda.runtime.build import Frame
-from lexic.parsing.pda.runtime.kernel.verdicts.endings import (
+from lexic.parsing.pda.runtime.kernel.verdicts.floors import PENDING, UNSEEN
+from lexic.parsing.pda.runtime.kernel.verdicts.witness.endings import (
     Endings,
     carried,
     ends_longest,
     item_end,
 )
-from lexic.parsing.pda.runtime.kernel.verdicts.floors import PENDING, UNSEEN
 from tests.unit.lexic.parsing.pda.runtime.flat_support import flat_arm, flat_clone
 
 type Load = str | tuple[str, bool] | FlatClone[str]

@@ -9,31 +9,29 @@ documents, against the gated engine.
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Callable, Hashable
 
 import pytest
 
 from lexic.exceptions import LexicError
 from lexic.ir import IrNamedTuple, IrStr
-from lexic.parsing.earley.kernel.forest.support.ambiguity import same_value
 from lexic.parsing.pda.core.errors import ProbeFork
-from lexic.parsing.pda.runtime.admission import Floor, Side
-from lexic.parsing.pda.runtime.build import Frame
+from lexic.parsing.pda.runtime.admission import Side
 from lexic.parsing.pda.runtime.kernel.kernel import PdaKernel, pda_model
-from lexic.parsing.pda.runtime.kernel.verdicts import liveset, sides
+from lexic.parsing.pda.runtime.kernel.verdicts import liveset
+from lexic.parsing.pda.runtime.kernel.verdicts import readings as readings_module
+from lexic.parsing.pda.runtime.kernel.verdicts import sides
 from lexic.parsing.pda.runtime.kernel.verdicts.floors import UNSEEN
 from lexic.parsing.pda.runtime.kernel.verdicts.liveset import (
     FORKED,
     STOP_FORCED,
     TAKE,
-    Level,
     LiveSet,
-    Strand,
 )
+from lexic.parsing.pda.runtime.kernel.verdicts.readings import Level, Strand
 from lexic.parsing.pda.runtime.kernel.verdicts.sides import Sides
 from lexic.parsing.pda.runtime.kernel.verdicts.verdicts import Verdicts
 from tests import parity_helpers
-from tests.unit.lexic.parsing.pda.runtime.flat_support import flat_clone
 from tests.unit.lexic.parsing.pda.runtime.kernel.verdicts.side_support import (
     ENTRY_AT_THE_START,
     SECTIONS,
@@ -41,6 +39,7 @@ from tests.unit.lexic.parsing.pda.runtime.kernel.verdicts.side_support import (
     completed_side,
     live_kernel,
     meeting_tally,
+    open_side,
 )
 from tools.benchmark.cases.grammars import BENCHES
 
@@ -73,7 +72,7 @@ def test_a_set_copies_the_stack_once_per_way_and_once_per_split_child(
     those, and the row splits at all."""
     counted = {"copies": 0, "ways": 0, "children": 0, "splits": 0}
     copy, settle = sides.frames_copy, vars(LiveSet)["_settled"]
-    children = liveset.split_children
+    children = readings_module.split_children
 
     def counting_copy(stack, every_end=False, remap=None):
         counted["copies"] += 1
@@ -103,9 +102,10 @@ def test_a_set_copies_the_stack_once_per_way_and_once_per_split_child(
 # ── the set's control flow, on a stubbed drive ─────────────────────────────
 
 
-def _open(pos: int) -> Side:
-    """A reading still open at ``pos``, on a stack of its own."""
-    return [Frame(TOP.arm, [], TOP.clone, 0)], pos, None, [], [], [], [TOP], ()
+def _signed(monkeypatch, signature: Callable[..., Hashable]) -> None:
+    """Every control state read as ``signature`` says, by a set and a meeting."""
+    for module in (liveset, readings_module):
+        monkeypatch.setattr(module, "control_signature", signature)
 
 
 def _stubbed(monkeypatch, dies: list[Side]) -> list[tuple[int, int]]:
@@ -122,7 +122,7 @@ def _stubbed(monkeypatch, dies: list[Side]) -> list[tuple[int, int]]:
         )
 
     monkeypatch.setattr(Sides, "_advance", advance)
-    monkeypatch.setattr(liveset, "control_signature", lambda stack, _pos: id(stack))
+    _signed(monkeypatch, lambda stack, _pos: id(stack))
     return drives
 
 
@@ -144,7 +144,7 @@ def test_the_way_whose_readings_survive_is_kept(
     that dies is pruned, certainly: nothing in a set guesses. The set answers
     as soon as one way is left — the other then needs no drive, whatever it
     would have done — and two that complete alike meet and keep the take."""
-    roots = [_open(0), _open(0)]
+    roots = [open_side(0), open_side(0)]
     drives = _stubbed(monkeypatch, [roots[k] for k in dies])
     assert _decide(live_kernel(), *roots) == kept
     assert drives == [(0, liveset.STEP)] * driven
@@ -158,7 +158,7 @@ def test_a_step_drives_the_smallest_way_first(
 ) -> None:
     """Of the readings a step drives, the smallest way's go first: its last
     reading dying decides the set with no other drive."""
-    roots = [_open(0) for _ in range(sum(ways))]
+    roots = [open_side(0) for _ in range(sum(ways))]
     stub = _stubbed(monkeypatch, roots)
     kern = live_kernel()
     readings = [
@@ -180,7 +180,7 @@ def test_at_a_loop_boundary_the_reading_ahead_steps_first(
     """The take, ahead with an iteration the stop has not taken, dies at
     once. Stepped ahead first it dies before the stop is driven at all;
     behind first, the stop is driven to it, and only then on together."""
-    stop, take = _open(0), _open(2)
+    stop, take = open_side(0), open_side(2)
     seen = _stubbed(monkeypatch, [take])
     assert _decide(live_kernel(), stop, take, ahead_first=ahead_first) == 0
     assert seen == drives
@@ -192,7 +192,7 @@ def test_a_refusal_in_a_readings_drive_is_its_own_death(monkeypatch) -> None:
     way is kept."""
     kern = live_kernel()
     drive = vars(PdaKernel)["_drive"]
-    stop, take = _open(0), _open(1)
+    stop, take = open_side(0), open_side(1)
 
     def refusing(self, floor=0, limit=-1):
         if self.stack is stop[0]:
@@ -206,69 +206,8 @@ def test_a_refusal_in_a_readings_drive_is_its_own_death(monkeypatch) -> None:
         "_advance",
         lambda self, side, limit: side if side is take else advance(self, side, limit),
     )
-    monkeypatch.setattr(liveset, "control_signature", lambda stack, _pos: id(stack))
+    _signed(monkeypatch, lambda stack, _pos: id(stack))
     assert _decide(kern, stop, take) == 1
-
-
-def _auditing(winner: tuple[int, list[Any]] | None) -> Side:
-    """An open side inside one attempt entry's sub-run: under audit with
-    ``winner`` found, or still trying its entry when ``None``."""
-    floor: Floor = (0, 0, [], [], None, (flat_clone(), [], 2, winner, None))
-    stack, pos, lane, root, _floors, ledger, copies, step = _open(3)
-    return (stack, pos, lane, root, [floor], ledger, copies, step)
-
-
-@pytest.mark.parametrize(
-    ("one", "other", "meet"),
-    [
-        (completed_side(3, []), completed_side(3, ["x"]), True),
-        (completed_side(3, []), _open(3), False),
-        (
-            _open(3),
-            _open(3)[:4] + ([(0, 0, [], [], None, None)],) + _open(3)[5:],
-            False,
-        ),
-        (_auditing(None), _auditing((4, [])), False),
-        (_auditing((4, [])), _auditing((4, [])), True),
-    ],
-    ids=[
-        "both-completed",
-        "completed-and-open",
-        "other-sub-runs",
-        "one-auditing-a-winner",
-        "one-winner-each",
-    ],
-)
-def test_readings_meet_only_where_they_share_a_future(
-    monkeypatch, one: Side, other: Side, meet: bool
-) -> None:
-    """A completed reading meets only another completed one at its position;
-    open ones meet in one control state inside the same sub-runs — one still
-    inside a floor settles it on the way, the other does not — and an entry
-    under audit with the same winner: one that has found its winner and one
-    still trying its entry settle the attempt apart."""
-    monkeypatch.setattr(liveset, "control_signature", lambda _stack, pos: pos)
-    assert (liveset.meeting(one) == liveset.meeting(other)) is meet
-
-
-@pytest.mark.parametrize(
-    ("theirs", "agree"),
-    [(["x"], True), (["y"], False)],
-    ids=["one-winner", "two-winners"],
-)
-def test_readings_under_audit_are_compared_by_their_winners(
-    monkeypatch, theirs: list[Any], agree: bool
-) -> None:
-    """Two readings in one entry's audit whose winners end alike meet; what
-    they built is their winners too, so winners that differ are ranked, not
-    merged, though the frames they hold are alike."""
-    monkeypatch.setattr(liveset, "control_signature", lambda _stack, pos: pos)
-    root = Level([], 0, {})
-    one = Strand(_auditing((4, ["x"])), (0,), ((),), (root,))
-    other = Strand(_auditing((4, theirs)), (1,), ((),), (root,))
-    assert liveset.meeting(one.side) == liveset.meeting(other.side)
-    built = liveset.built_since(one, 0), liveset.built_since(other, 0)
-    assert same_value(*built) is agree
 
 
 # ── the bounds: each a fork that names itself ──────────────────────────────
@@ -324,7 +263,7 @@ def test_readings_that_meet_with_equal_values_merge_unranked(monkeypatch) -> Non
 
     The vyx packet's readings meet with values that DIFFER, so they are made
     to agree at the one site that reads them."""
-    monkeypatch.setattr(liveset, "built_since", lambda _reading, _at: ())
+    monkeypatch.setattr(readings_module, "built_since", lambda _reading, _at: ())
     tally = meeting_tally(_vyx().compiled, VYX_CONVERGES, monkeypatch)
     assert tally["meetings"] == 1, f"no longer meets — witnesses nothing: {tally}"
     assert (tally["agree"], tally["took"]) == (1, 1), tally
@@ -563,7 +502,7 @@ def test_a_rolled_back_split_is_passed_over_on_a_real_document(monkeypatch) -> N
     frames; ranked where they part inside ``b``, the predictive engine
     answers with the gated engine's model."""
     passed: list[tuple[int, int]] = []
-    ranked_level = liveset.ranked_level
+    ranked_level = readings_module.ranked_level
 
     def recording(one, other, first):
         at = ranked_level(one, other, first)
@@ -579,33 +518,6 @@ def test_a_rolled_back_split_is_passed_over_on_a_real_document(monkeypatch) -> N
 
 
 # ── the plan: what a decided set already knows of the boundaries ahead ──────
-
-
-def _through(path: tuple[int, ...], keys: tuple[str, ...]) -> Strand:
-    """A reading along ``path`` through splits keyed ``keys``, the set's own first."""
-    levels = tuple(Level([], 0, {}, (key,)) for key in keys)
-    return Strand(completed_side(5, []), path, ((),) * len(path), levels)
-
-
-@pytest.mark.parametrize(
-    ("survivors", "plan"),
-    [
-        ([(1, 0, 1)], [("b", 0), ("c", 1)]),
-        ([(1, 0, 1), (1, 0, 1)], [("b", 0), ("c", 1)]),
-        ([(1, 0, 1), (1, 0, 0)], [("b", 0)]),
-        ([(1, 0, 1), (1, 1, 1)], []),
-        ([(1, 0, 1), (1,)], []),
-    ],
-    ids=["one", "agreeing", "parting-later", "parting-at-once", "one-not-there-yet"],
-)
-def test_a_decided_sets_survivors_plan_the_boundaries_ahead(
-    survivors: list[tuple[int, ...]], plan: list[tuple[str, int]]
-) -> None:
-    """Past the set's own split, each split every survivor came through the
-    same way is planned, in order, until one parts or has not reached it."""
-    keys = ("a", "b", "c")
-    readings = [_through(path, keys[: len(path)]) for path in survivors]
-    assert liveset.planned(readings) == [((key,), way) for key, way in reversed(plan)]
 
 
 def test_the_live_drive_takes_the_planned_answers_without_a_drive(monkeypatch) -> None:
@@ -633,7 +545,7 @@ def test_the_live_drive_takes_the_planned_answers_without_a_drive(monkeypatch) -
     planned_model = bench.compiled.parse(bench.corpus, cores=1)
     assert len(answered) > len(asked), "no boundary was answered from a plan"
     made = [0]
-    real_planned = liveset.planned
+    real_planned = readings_module.planned
 
     def counting_plans(survivors):
         plan = real_planned(survivors)
@@ -642,7 +554,7 @@ def test_the_live_drive_takes_the_planned_answers_without_a_drive(monkeypatch) -
 
     unique = iter(range(10**9))
     monkeypatch.setattr(liveset, "planned", counting_plans)
-    monkeypatch.setattr(liveset, "control_signature", lambda *_a: (next(unique),))
+    _signed(monkeypatch, lambda *_a: (next(unique),))
     asked.clear()
     answered.clear()
     assert bench.compiled.parse(bench.corpus, cores=1) == planned_model
@@ -657,7 +569,7 @@ def test_the_reading_ahead_leads_one_step_then_waits(monkeypatch) -> None:
     too, before the stop's death decides the set — so each parse splits
     once."""
     splits = [0]
-    children = liveset.split_children
+    children = readings_module.split_children
 
     def counting(reading, split):
         splits[0] += 1

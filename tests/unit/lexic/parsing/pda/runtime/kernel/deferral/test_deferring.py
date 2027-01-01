@@ -16,7 +16,7 @@ from lexic.parsing.pda.core.errors import PdaFail
 from lexic.parsing.pda.runtime.kernel.deferral.deferring import Deferring
 from lexic.parsing.pda.runtime.kernel.deferral.parks import DeferralState, Park
 from lexic.parsing.pda.runtime.kernel.verdicts import liveset
-from lexic.parsing.pda.runtime.kernel.verdicts.liveset import Strand
+from lexic.parsing.pda.runtime.kernel.verdicts.readings import Strand
 from lexic.parsing.products import model_product
 from tests.integration.lexic.parity.pda_parity_helpers import vyx_view
 from tests.unit.lexic.parsing.pda.runtime.kernel.deferral.deferral_support import (

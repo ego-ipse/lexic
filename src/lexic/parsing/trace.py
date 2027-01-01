@@ -58,7 +58,7 @@ from lexic.parsing.pda.runtime.kernel.kernel import (
     PdaKernel,
     kernel_for,
 )
-from lexic.parsing.pda.runtime.kernel.verdicts.witness import Last, Witnessed
+from lexic.parsing.pda.runtime.kernel.verdicts.witness.witness import Last, Witnessed
 from lexic.parsing.product import ProductExecutor
 
 __all__ = [

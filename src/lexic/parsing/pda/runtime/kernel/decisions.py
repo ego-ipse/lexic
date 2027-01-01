@@ -38,7 +38,7 @@ from lexic.parsing.pda.runtime.build import (
 )
 from lexic.parsing.pda.runtime.islands import IslandEnds, claim_ends
 from lexic.parsing.pda.runtime.kernel.verdicts.floors import SPANNED
-from lexic.parsing.pda.runtime.kernel.verdicts.liveset import Split
+from lexic.parsing.pda.runtime.kernel.verdicts.readings import Split
 from lexic.parsing.pda.runtime.kernel.verdicts.verdicts import Verdicts
 from lexic.parsing.pda.runtime.matchers import REST_ADMITS, REST_ADMITS_HARD
 
@@ -489,7 +489,7 @@ class Attempting[Carry](Verdicts[Carry]):
         extent OVERSHOOTS — an arm that stopped short could not reach ``end``.
 
         A boundary inside the run that taking and stopping are both viable at
-        splits it (:class:`~.liveset.Split`), as it splits a reading: the
+        splits it (:class:`~.readings.Split`), as it splits a reading: the
         check is then a set question, every carving driven to the cut text's
         end (:meth:`_spanned_set`), and the record on the caches is what a
         side forked inside reads to settle the run as the check does

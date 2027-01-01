@@ -18,7 +18,14 @@ from lexic.parsing.pda.runtime.kernel.verdicts.verdicts import Verdicts
 def test_the_package_declares_no_surface_of_its_own() -> None:
     """A marker: nothing but its docstring and the modules below it."""
     own = {name for name in vars(verdicts) if not name.startswith("__")}
-    modules = {"endings", "floors", "liveset", "sides", "verdicts", "witness"}
+    modules = {
+        "floors",
+        "liveset",
+        "readings",
+        "sides",
+        "verdicts",
+        "witness",
+    }
     assert own <= modules
 
 

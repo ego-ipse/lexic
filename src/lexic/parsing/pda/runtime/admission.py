@@ -201,7 +201,7 @@ class Choice(NamedTuple):
 
 class Witness:
     """One way of a boundary being driven to the end of the text, the most
-    taken at every boundary it comes to (:mod:`~...verdicts.witness`).
+    taken at every boundary it comes to (:mod:`~...verdicts.witness.witness`).
 
     :ivar forced: The ways its first choices take instead.
     :ivar audits: How many audit runs were in flight when it began.
@@ -267,7 +267,7 @@ class Ahead:
 
     :ivar answers: The answers a decided live set left for the boundaries the
         live drive meets next, last first, each with the boundary it answers
-        (:func:`~...verdicts.liveset.planned`).
+        (:func:`~...verdicts.readings.planned`).
     :ivar failed: How much text stood before the early witnesses that were none.
     """
 
@@ -373,7 +373,7 @@ class KernelCaches[Carry](IrLeaf[IrSelf, IrSelf]):
         built once and shared within one run).
     :ivar probing: How many side drives are live. Non-zero means a
         both-viable boundary splits the reading being driven rather than
-        deciding (:class:`~...verdicts.liveset.Split`). A counter rather than
+        deciding (:class:`~...verdicts.readings.Split`). A counter rather than
         a flag because each :meth:`_advance` counts its own drive.
     :ivar audits: The audit runs in flight, innermost last — one record per
         audited entry run, pushed around it, read only by a fork inside one.
@@ -411,7 +411,7 @@ class KernelCaches[Carry](IrLeaf[IrSelf, IrSelf]):
 
 NESTING_DEPTH = 16
 """How many forks deep a stack copy may already be — how many splits a live
-set's reading may come through (:class:`~...verdicts.liveset.Split`).
+set's reading may come through (:class:`~...verdicts.readings.Split`).
 
 A STACK bound, not a cost one: the set's own bounds bound the cost, while a
 copy's build reads its prefix back through every level, so sixteen stay far

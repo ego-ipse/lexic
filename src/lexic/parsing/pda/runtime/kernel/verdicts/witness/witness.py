@@ -22,12 +22,12 @@ from typing import NamedTuple
 from lexic.parsing.pda.core.errors import ProbeFork
 from lexic.parsing.pda.runtime.admission import Boundary, RunScope, Side, Witness
 from lexic.parsing.pda.runtime.build import Frame
-from lexic.parsing.pda.runtime.kernel.verdicts.endings import (
+from lexic.parsing.pda.runtime.kernel.verdicts.floors import PENDING
+from lexic.parsing.pda.runtime.kernel.verdicts.witness.endings import (
     Endings,
     carried,
     ends_longest,
 )
-from lexic.parsing.pda.runtime.kernel.verdicts.floors import PENDING
 
 __all__ = [
     "Last",

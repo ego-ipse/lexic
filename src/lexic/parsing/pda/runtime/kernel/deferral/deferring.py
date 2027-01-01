@@ -56,7 +56,7 @@ from lexic.parsing.pda.runtime.kernel.deferral.resume import (
 )
 from lexic.parsing.pda.runtime.kernel.driver import PdaKernel
 from lexic.parsing.pda.runtime.kernel.verdicts.floors import UNSEEN, next_stop, reopen
-from lexic.parsing.pda.runtime.kernel.verdicts.liveset import Split, Strand
+from lexic.parsing.pda.runtime.kernel.verdicts.readings import Split, Strand
 
 __all__ = ["Deferring", "DeferringKernel", "DeferringNestingKernel"]
 

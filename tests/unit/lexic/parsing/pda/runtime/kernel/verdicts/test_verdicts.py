@@ -41,7 +41,7 @@ from lexic.parsing.pda.runtime.kernel.kernel import (
 )
 from lexic.parsing.pda.runtime.kernel.verdicts import verdicts
 from lexic.parsing.pda.runtime.kernel.verdicts.floors import PENDING, UNSEEN
-from lexic.parsing.pda.runtime.kernel.verdicts.liveset import Split
+from lexic.parsing.pda.runtime.kernel.verdicts.readings import Split
 from lexic.parsing.pda.runtime.kernel.verdicts.sides import Sides
 from lexic.parsing.pda.runtime.kernel.verdicts.verdicts import (
     FORKED,

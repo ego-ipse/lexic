@@ -24,6 +24,13 @@ split where they parted, a tie forks. Readings step in sync, the one ahead
 first at a loop boundary, and the set is bounded; past a bound it forks by
 name.
 
+## `readings.py`
+
+A reading is a side and the splits it came through, each with the frames of it
+that completed since. Here is how two compare: whether they meet, what each
+built since they parted, and the split they are ranked at; and the choices a
+decided set's survivors share, which the live drive takes next.
+
 ## `sides.py`
 
 `Sides` builds a side — a structural copy of the live stack with one decision

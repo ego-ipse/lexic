@@ -992,12 +992,12 @@ ahead, and one round left longer runs of such lines past the bound. Driven on
 every step instead, the readings ahead skip meetings with those arriving from
 behind and the set grows elsewhere, so it is the bound's last resort.
 
-**A set past its bounds asks for a witness** (`verdicts/witness.py`). Many equal
+**A set past its bounds asks for a witness** (`verdicts/witness/witness.py`). Many equal
 vyx lines give every line's value an end at every later separator, so the
 readings never meet, though the longest way is plainly the one kept. What the
 set does not know is whether that way lives. So its last way is driven once to
 the end of the text, taking the most at every boundary instead of splitting, and
-kept if it gets there and outlasts every other reading (`verdicts/endings.py`):
+kept if it gets there and outlasts every other reading (`verdicts/witness/endings.py`):
 at the outermost frame where the two end apart it ends later, and an end still
 open counts as equal only where the text leaves that frame one place to end. The
 choices it proves are left as the set's answers, so one witness serves every
@@ -1143,7 +1143,7 @@ each silently disabling the optimisation while every test stayed green:
 everything already in a value container at fork time is identical between them
 by construction. A fork's containers start empty, so what a reading built
 since a split is read down each frame's fork chain to the frame the split was
-taken on (`liveset.built_since`) — O(built-since), not O(built). Comparing the
+taken on (`readings.built_since`) — O(built-since), not O(built). Comparing the
 whole state was 92% of a large parse and the whole of its residual
 superlinearity.
 

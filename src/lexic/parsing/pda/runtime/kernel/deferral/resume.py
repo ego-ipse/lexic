@@ -54,7 +54,7 @@ from lexic.parsing.pda.runtime.kernel.deferral.parks import (
 )
 from lexic.parsing.pda.runtime.kernel.driver import PdaKernel
 from lexic.parsing.pda.runtime.kernel.verdicts.floors import PENDING, UNSEEN
-from lexic.parsing.pda.runtime.kernel.verdicts.liveset import (
+from lexic.parsing.pda.runtime.kernel.verdicts.readings import (
     Split,
     Strand,
     split_children,

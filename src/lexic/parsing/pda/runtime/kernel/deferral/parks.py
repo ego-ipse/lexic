@@ -32,7 +32,7 @@ from lexic.parsing.pda.runtime.admission import (
     frames_copy,
 )
 from lexic.parsing.pda.runtime.build import Frame
-from lexic.parsing.pda.runtime.kernel.verdicts.liveset import Level, Strand
+from lexic.parsing.pda.runtime.kernel.verdicts.readings import Level, Strand
 
 __all__ = [
     "DEFERRING_SLOTS",
@@ -431,7 +431,7 @@ def audit_state(audits: Sequence[Audit]) -> AuditState:
     """Each audit in flight as its settle reads it — the depth its sub-run
     roots at, the entry, the attempt position, where the winner ends and how
     many rivals it has met — the audit part of a boundary's meeting key
-    (:func:`~lexic.parsing.pda.runtime.kernel.verdicts.liveset.meeting`),
+    (:func:`~lexic.parsing.pda.runtime.kernel.verdicts.readings.meeting`),
     with no value and no id in it."""
     return tuple(
         (depth, idx, pos, won[0], len(rivals or ()))

@@ -1,4 +1,4 @@
-"""Tests for lexic.parsing.pda.runtime.kernel.verdicts.witness — how a set asks
+"""Tests for lexic.parsing.pda.runtime.kernel.verdicts.witness.witness — how a set asks
 whether its last way lives, and what it then knows."""
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from lexic.model import GrammarModel
 from lexic.parsing.pda.runtime.kernel.kernel import pda_model
 from lexic.parsing.pda.runtime.kernel.verdicts import liveset
 from lexic.parsing.pda.runtime.kernel.verdicts.sides import Sides
-from lexic.parsing.pda.runtime.kernel.verdicts.witness import (
+from lexic.parsing.pda.runtime.kernel.verdicts.witness.witness import (
     WITNESS_DRIVES,
     Witnessed,
     longest,
