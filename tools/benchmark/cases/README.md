@@ -10,7 +10,7 @@ dense-earley), `split_shapes.py` the split routes.
 
 A case times one document, or, with a `Messages` record (`messages.py`), a list
 of short ones parsed in turn. `vyx-mixed` and `vyx-long` are the two cases of the
-second kind. Their lists (`vyx_messages.py`) are written by `select_vyx.py`, run
+second kind. Their lists (`vyx/selected.py`) are written by `vyx/select.py`, run
 over the comparison base's `src`: a packet is kept when THAT revision's
 predictive engine answers it as Earley does, separately without directives and
 under `@lexical`. The tree under test is never asked, because a list both must
@@ -24,5 +24,5 @@ line, because that is where vyx is ambiguous.
 
 `vyx-long` holds only what the base answers by itself. Under `@lexical` that
 leaves out long packets of most key-value lines with escaped line ends (`k=v`,
-`a: b=c`, `T:n=o:a`), so a green `vyx-long` / `lexic-lex` does not mean that long
-lexical packets are fast.
+`a: b=c`, `T:n=o:a`). Should `vyx-long` / `lexic-lex` read green, those may still
+be slow.

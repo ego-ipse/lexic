@@ -4,11 +4,12 @@ Run it from this checkout over the ``src`` of the revision that chooses — the
 comparison base, never the tree under test, whose lost answers a list both had
 to answer would hide:
 
-    PYTHONPATH=<base>/src:. python -m tools.benchmark.cases.select_vyx <commit>
+    PYTHONPATH=<base>/src:. python -m tools.benchmark.cases.vyx.select <commit>
 
 A packet is kept for a grammar when that revision's predictive engine answers it
 without Earley and the answer is Earley's. :func:`pool` is seeded, so one
-revision always prints the same module.
+revision always prints the same module. ``ruff format`` the output before it
+replaces ``selected.py``: the committed module is the formatted one.
 """
 
 from __future__ import annotations
@@ -202,7 +203,7 @@ def rendered(revision: str, plain: Chosen, marked: Chosen) -> str:
     lines = [
         f'"""The vyx message lists, chosen by revision {revision}.',
         "",
-        "Written by :mod:`tools.benchmark.cases.select_vyx`; run that, never edit this.",
+        "Written by :mod:`tools.benchmark.cases.vyx.select`; run that, never edit this.",
         '"""',
         "",
         "from __future__ import annotations",

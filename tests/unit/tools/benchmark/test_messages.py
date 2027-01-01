@@ -6,6 +6,7 @@ import random
 
 import pytest
 
+from lexic.compile import Directives, compile_text
 from lexic.exceptions import UnsupportedConstructError
 from lexic.parsing.products import earley_model, model_product
 from tools.benchmark import compare
@@ -19,10 +20,10 @@ from tools.benchmark.bench import (
     row_input,
     rows_of,
 )
-from tools.benchmark.cases.corpora import vyx_lines
+from tools.benchmark.cases.corpora import ground_truth, vyx_lines
 from tools.benchmark.cases.grammars import BENCHES, Bench
 from tools.benchmark.cases.messages import SEPARATOR, Messages, in_turn, joined
-from tools.benchmark.cases.select_vyx import SEED, long_packets, pool
+from tools.benchmark.cases.vyx.select import SEED, long_packets, pool
 from tools.benchmark.execution.roster import roster
 from tools.benchmark.measurement.contract import Observation, digest
 
@@ -149,18 +150,22 @@ def test_a_pass_goes_through_the_entry_that_falls_back_to_earley() -> None:
     assert result_identity(built).text == text
 
 
+@pytest.mark.parametrize("row", sorted(MESSAGE_ROWS))
 @pytest.mark.parametrize("bench", IN_TURN, ids=lambda b: b.name)
-def test_every_kept_message_means_what_earley_says(bench: Bench) -> None:
-    """The lists are texts with one right answer. The packets of 64 lines are
-    left to the script that chose them: Earley needs up to a second for each."""
-    product = model_product(bench.compiled.codegen_grammar, bench.compiled.product)
-    for text in _messages(bench).plain:
-        if len(text) > 400:
-            continue
+def test_every_kept_message_means_what_earley_says(bench: Bench, row: str) -> None:
+    """Both lists are texts with one right answer, each under its own grammar."""
+    lexical = frozenset(bench.lexical if row == "lexic-lex" else ())
+    compiled = compile_text(
+        ground_truth("vyx.gbnf"),
+        cache_key=f"kept-{row}",
+        directives=Directives(lexical=lexical),
+    )
+    product = model_product(compiled.codegen_grammar, compiled.product)
+    for text in row_input(bench, row)[1].split(SEPARATOR):
         truth = earley_model(
-            product.instance_grammar, text, bench.compiled.product, product.tables
+            product.instance_grammar, text, compiled.product, product.tables
         )
-        assert bench.compiled.parse(text, cores=1) == truth, text
+        assert compiled.parse(text, cores=1) == truth, text
 
 
 def test_the_kept_messages_are_the_script_s_own() -> None:

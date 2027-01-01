@@ -81,7 +81,7 @@ from tools.benchmark.cases.split_shapes import (
     TWO_MARK,
     WRAPPED_UNIT,
 )
-from tools.benchmark.cases.vyx_messages import VYX_LONG, VYX_MIXED
+from tools.benchmark.cases.vyx.selected import VYX_LONG, VYX_MIXED
 
 _ROOT = Path(__file__).resolve().parents[3]
 _ONLY_BENCHMARK = os.environ.get("LEXIC_BENCHMARK_GRAMMAR")
@@ -454,7 +454,7 @@ _DEFINED_BENCHES = (
     ),
     # The vyx row above repeats four line kinds in one packet and hardly ever
     # meets an ambiguity. These two parse many packets, chosen by the comparison
-    # base alone (`cases/select_vyx.py`): unlike ones, and ones that repeat a
+    # base alone (`cases/vyx/select.py`): unlike ones, and ones that repeat a
     # line. They guard answers and speed the base had. A gain shows in neither,
     # so neither is an average over vyx.
     _vyx_messages("vyx-mixed", VYX_MIXED),

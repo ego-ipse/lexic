@@ -1,6 +1,6 @@
 """The vyx message lists, chosen by revision 800fc6d9.
 
-Written by :mod:`tools.benchmark.cases.select_vyx`; run that, never edit this.
+Written by :mod:`tools.benchmark.cases.vyx.select`; run that, never edit this.
 """
 
 from __future__ import annotations

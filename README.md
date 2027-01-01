@@ -114,7 +114,8 @@ Two cases, `vyx-mixed` and `vyx-long`, are Lexic rows only: a pass parses many
 short vyx packets one after the other, chosen by the comparison base, so that a
 change which loses or slows an answer turns red. A gain shows in neither, so they
 are a guard and not an average over vyx. What the base declines is not in them:
-a green `vyx-long` / `lexic-lex` does not say that long lexical packets are fast.
+should `vyx-long` / `lexic-lex` read green, that does not say that every long
+lexical packet is fast.
 
 ## Multithreaded parsing
 

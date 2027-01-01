@@ -95,6 +95,10 @@ jobs:
       LEXIC_REQUIRE_GIL: ${{ matrix.require_gil }}
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Put back the workflow this scratch branch replaces
+        run: git checkout 7f3afb8bcdb3465e15df12e9024747cf56fb2473 -- .github/workflows/performance.yml
       - uses: astral-sh/setup-uv@v10.0.1
         with:
           python-version: "3.14t"
@@ -112,7 +116,11 @@ jobs:
           "
 
       - name: Tests — three phases
-        run: bash tools/run_tests.sh
+        run: |
+          set +e
+          failed=0
+          for phase in A B C; do bash tools/run_tests.sh $phase || failed=1; done
+          exit $failed
 
   checks:
     runs-on: ubuntu-latest
@@ -120,4 +128,9 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.0.1
       - run: uv sync --group dev
-      - run: bash tools/run_checks.sh
+      - name: Every check, past the first that fails
+        run: |
+          set +e
+          failed=0
+          for script in tools/checks/*.sh; do bash "$script" || failed=1; done
+          exit $failed
