@@ -14,14 +14,22 @@ Which readings a set holds, and when they are driven, is :mod:`.liveset`'s.
 
 from __future__ import annotations
 
-from typing import Any, NamedTuple
+from typing import NamedTuple
 
 from lexic.parsing.earley.kernel.forest.support.ambiguity import same_value
-from lexic.parsing.pda.runtime.admission import Boundary, Side, control_signature
+from lexic.parsing.pda.runtime.admission import (
+    Boundary,
+    Control,
+    Side,
+    control_signature,
+)
 from lexic.parsing.pda.runtime.build import Frame
 from lexic.parsing.pda.runtime.kernel.verdicts.floors import PENDING, UNSEEN
 
 __all__ = [
+    "UNKEYED",
+    "Meeting",
+    "Near",
     "Level",
     "Split",
     "Strand",
@@ -37,7 +45,35 @@ __all__ = [
 ]
 
 
-class Split(BaseException):
+type Near = tuple[int, ...]
+"""What two sides that meet share, cheaply read (:func:`near`)."""
+
+type Settling = tuple[tuple[int, ...], ...]
+"""The sub-runs a side has still to settle, as its future reads them."""
+
+type Meeting = tuple[int, str] | tuple[int, Settling, Control]
+"""What two sides must share to have one future (:func:`meeting`)."""
+
+type Sunk[Carry] = tuple[tuple[Carry, ...], ...]
+"""One frame's sink values, per sink, oldest first."""
+
+type Won[Carry] = tuple[int, list[Carry]]
+"""An attempt entry that settled: its end, and its values."""
+
+type Built[Carry] = (
+    list[Carry]
+    | tuple[
+        tuple[Sunk[Carry], ...], tuple[tuple[list[Carry], list[Won[Carry]] | None], ...]
+    ]
+)
+"""What a reading built (:func:`built_since`): a completed side's root output,
+else its frames' values and the winners and rivals of its audited entries."""
+
+UNKEYED: Boundary = (-1, 0, (), 0)
+"""The key of a set's own split, which no plan names."""
+
+
+class Split[Carry](BaseException):
     """A both-viable boundary inside a reading: the reading is replaced by its
     children, built where it stood.
 
@@ -54,9 +90,9 @@ class Split(BaseException):
     def __init__(
         self,
         children: list[Side],
-        stack: list[Frame[Any]],
+        stack: list[Frame[Carry]],
         pos: int,
-        key: tuple[Any, ...] = (),
+        key: Boundary = UNKEYED,
     ) -> None:
         """Hold the children and where they were split from."""
         super().__init__(f"live set: split at {pos}")
@@ -66,7 +102,7 @@ class Split(BaseException):
         self.key = key
 
 
-class Level(NamedTuple):
+class Level[Carry](NamedTuple):
     """One split a reading came through, and the frames of it that completed.
 
     :ivar stack: The stack the split was taken on — what a rank there reads.
@@ -76,13 +112,13 @@ class Level(NamedTuple):
     :ivar key: The split's boundary: its control state and number of ways.
     """
 
-    stack: list[Frame[Any]]
+    stack: list[Frame[Carry]]
     pos: int
-    done: dict[int, tuple[int, Frame[Any]]]
-    key: tuple[Any, ...] = ()
+    done: dict[int, tuple[int, Frame[Carry]]]
+    key: Boundary = UNKEYED
 
 
-class Strand(NamedTuple):
+class Strand[Carry](NamedTuple):
     """One reading of the set: a way its boundary can go, as far as it has
     been driven.
 
@@ -95,10 +131,12 @@ class Strand(NamedTuple):
     side: Side
     path: tuple[int, ...]
     forks: tuple[tuple[int, int] | tuple[()], ...]
-    levels: tuple[Level, ...]
+    levels: tuple[Level[Carry], ...]
 
 
-def planned(survivors: list[Strand]) -> list[tuple[Boundary, int]]:
+def planned[Carry](
+    survivors: list[Strand[Carry]],
+) -> list[tuple[Boundary, int]]:
     """The choices every survivor of a decided set made at the splits past its
     own, in the order the live drive meets them, as ``(boundary key, way)`` —
     last first, for popping.
@@ -122,7 +160,7 @@ def planned(survivors: list[Strand]) -> list[tuple[Boundary, int]]:
     return plan
 
 
-def near(side: Side) -> tuple[Any, ...]:
+def near(side: Side) -> Near:
     """What two sides that meet must share, cheaply read: their position, the
     sub-runs left to settle, and their stack's depth and top frame."""
     stack = side[0]
@@ -132,7 +170,7 @@ def near(side: Side) -> tuple[Any, ...]:
     return (side[1], len(side[4]), len(stack), id(top.arm), top.i)
 
 
-def meeting(side: Side) -> tuple[Any, ...]:
+def meeting(side: Side) -> Meeting:
     """What two sides must share to have one future: a completed side its
     position alone; any other its position, the sub-runs it still has to
     settle — each with the entry it stands in and, for an entry under audit,
@@ -143,7 +181,7 @@ def meeting(side: Side) -> tuple[Any, ...]:
     return (side[1], _settling(side), control_signature(side[0], side[1]))
 
 
-def _settling(side: Side) -> tuple[tuple[int, ...], ...]:
+def _settling(side: Side) -> Settling:
     """Each sub-run ``side`` has still to settle, as its future reads it."""
     return tuple(
         (depth, start)
@@ -159,13 +197,13 @@ def _settling(side: Side) -> tuple[tuple[int, ...], ...]:
     )
 
 
-def agree(one: Strand, other: Strand) -> bool:
+def agree[Carry](one: Strand[Carry], other: Strand[Carry]) -> bool:
     """Whether two readings that meet built the same values since they parted."""
     at = parted(one, other)
     return same_value(built_since(one, at), built_since(other, at))
 
 
-def built_since(reading: Strand, at: int) -> Any:
+def built_since[Carry](reading: Strand[Carry], at: int) -> Built[Carry]:
     """What ``reading`` built since split ``at`` and still holds: a completed
     side's root output, else each frame's values down its fork chain to the
     frame split ``at`` was taken on. A copy's containers start empty, so a
@@ -189,10 +227,10 @@ def built_since(reading: Strand, at: int) -> Any:
     return held, audited
 
 
-def _chain_values(frame: Frame[Any], base: Frame[Any] | None) -> tuple[Any, ...]:
+def _chain_values[Carry](frame: Frame[Carry], base: Frame[Carry] | None) -> Sunk[Carry]:
     """``frame``'s sink values, oldest first, down its fork chain to ``base``."""
-    links: list[list[Any]] = []
-    link: Frame[Any] | None = frame
+    links: list[list[list[Carry] | None]] = []
+    link: Frame[Carry] | None = frame
     while link is not None and link is not base:
         links.append(link.sinks or [])
         link = link.inherited
@@ -201,14 +239,16 @@ def _chain_values(frame: Frame[Any], base: Frame[Any] | None) -> tuple[Any, ...]
         tuple(
             value
             for sinks in reversed(links)
-            if k < len(sinks) and sinks[k]
-            for value in sinks[k]
+            if k < len(sinks)
+            for held in (sinks[k],)
+            if held
+            for value in held
         )
         for k in range(width)
     )
 
 
-def parted(one: Strand, other: Strand) -> int:
+def parted[Carry](one: Strand[Carry], other: Strand[Carry]) -> int:
     """The split where two readings parted: the first where they went another
     way, or one way to another end. A resumed stop asks its boundary again with
     ends of its own, where the same way ends elsewhere."""
@@ -219,7 +259,7 @@ def parted(one: Strand, other: Strand) -> int:
     return min(len(one.path), len(other.path)) - 1
 
 
-def ranked_level(one: Strand, other: Strand, first: int) -> int:
+def ranked_level[Carry](one: Strand[Carry], other: Strand[Carry], first: int) -> int:
     """The split two readings that parted at ``first`` are ranked at, or ``-1``.
 
     A split whose choice both readings rolled back — its frames dropped from
@@ -244,7 +284,7 @@ def ranked_level(one: Strand, other: Strand, first: int) -> int:
     return -1
 
 
-def _rolled_back(one: Strand, other: Strand, at: int) -> bool:
+def _rolled_back[Carry](one: Strand[Carry], other: Strand[Carry], at: int) -> bool:
     """Whether both readings dropped split ``at``'s frames from one depth on:
     equal completions below it, and that depth's unreadable on both."""
     for left, right in zip(at_split(one, at)[5], at_split(other, at)[5]):
@@ -253,14 +293,14 @@ def _rolled_back(one: Strand, other: Strand, at: int) -> bool:
     return False
 
 
-def at_split(reading: Strand, at: int) -> Side:
+def at_split[Carry](reading: Strand[Carry], at: int) -> Side:
     """``reading`` as a side of split ``at``: its ledger and copies relative to
     the stack that split was taken on — the completions frozen since, and the
     reading's own for the frames still open — and its own step there."""
     level = reading.levels[at]
     ledger, copies = reading.side[5], reading.side[6]
     ends: list[int] = []
-    frames: list[Frame[Any]] = []
+    frames: list[Frame[Carry]] = []
     for depth in range(len(level.stack)):
         done = level.done.get(depth)
         end, frame = (ledger[depth], copies[depth]) if done is None else done
@@ -279,7 +319,9 @@ def at_split(reading: Strand, at: int) -> Side:
     )
 
 
-def split_children(reading: Strand, split: Split) -> list[Strand]:
+def split_children[Carry](
+    reading: Strand[Carry], split: Split[Carry]
+) -> list[Strand[Carry]]:
     """The readings a split replaces ``reading`` with: each level it came
     through freezing what completed before the split, and a level of its own."""
     ledger, copies = reading.side[5], reading.side[6]

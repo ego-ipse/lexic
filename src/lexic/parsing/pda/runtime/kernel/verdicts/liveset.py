@@ -40,7 +40,6 @@ and the gated engine decides: the one place a boundary is left undecided.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from typing import Any
 
 from lexic.parsing.pda.core.errors import ProbeFork
 from lexic.parsing.pda.runtime.admission import (
@@ -52,6 +51,8 @@ from lexic.parsing.pda.runtime.admission import (
 from lexic.parsing.pda.runtime.build import Frame
 from lexic.parsing.pda.runtime.kernel.verdicts.readings import (
     Level,
+    Meeting,
+    Near,
     Split,
     Strand,
     agree,
@@ -119,7 +120,7 @@ class LiveSet[Carry](Sides[Carry]):
         """Provided by ``Verdicts`` — two sides, ranked by their ledgers."""
         raise NotImplementedError
 
-    def _split(self, children: list[Side], pos: int) -> Split:
+    def _split(self, children: list[Side], pos: int) -> Split[Carry]:
         """The signal a boundary inside a reading raises, its children built.
 
         :raises ProbeFork: When the reading already came through
@@ -197,7 +198,7 @@ class LiveSet[Carry](Sides[Carry]):
             ahead.answers = found.answers
             return found.way
 
-    def _early(self, last: Last, readings: list[Strand]) -> Witnessed | None:
+    def _early(self, last: Last, readings: list[Strand[Carry]]) -> Witnessed | None:
         """A witness before the set needs one, while the run affords its failing."""
         ahead, size = self._caches.scope.ahead, len(self.text)
         if not ahead.affords(WITNESS_TEXTS * size):
@@ -207,7 +208,9 @@ class LiveSet[Carry](Sides[Carry]):
             ahead.failed += size - self.pos
         return found
 
-    def _outlasting(self, last: Last, readings: list[Strand]) -> Witnessed | None:
+    def _outlasting(
+        self, last: Last, readings: list[Strand[Carry]]
+    ) -> Witnessed | None:
         """The last way, if a witness of it outlasts every other way's
         ``readings`` (:meth:`_witnessed`)."""
         others = [
@@ -217,7 +220,9 @@ class LiveSet[Carry](Sides[Carry]):
         ]
         return self._witnessed(last, readings[0].levels[0].stack, others)
 
-    def _stepped(self, readings: list[Strand], ahead_first: bool) -> list[Strand]:
+    def _stepped(
+        self, readings: list[Strand[Carry]], ahead_first: bool
+    ) -> list[Strand[Carry]]:
         """One step: the readings furthest behind driven to where the next one
         stands (all of them a :data:`STEP` on where they stand together); at a
         loop boundary, the readings ahead a :data:`LEAD_STEP` first."""
@@ -285,7 +290,7 @@ class LiveSet[Carry](Sides[Carry]):
         key = (*control_signature(self.stack, self.pos), ways)
         return witness.choose(key, depth, under)
 
-    def _relieved(self, readings: list[Strand]) -> list[Strand]:
+    def _relieved(self, readings: list[Strand[Carry]]) -> list[Strand[Carry]]:
         """A set past its bound, before it forks: the readings that stand
         together ahead without meeting, each place's driven one character on,
         where they can meet, and merged — round after round while the set is
@@ -310,8 +315,8 @@ class LiveSet[Carry](Sides[Carry]):
         return self._merged(readings)
 
     def _driven(
-        self, readings: list[Strand], chosen: Callable[[int], bool], target: int
-    ) -> list[Strand]:
+        self, readings: list[Strand[Carry]], chosen: Callable[[int], bool], target: int
+    ) -> list[Strand[Carry]]:
         """``readings`` with each one standing where ``chosen`` holds driven to
         ``target``: advanced, pruned where it dies, or replaced by its children
         where it splits.
@@ -330,7 +335,7 @@ class LiveSet[Carry](Sides[Carry]):
             if chosen(reading.side[1]) and reading.side[0]
         ]
         chosen_ones.sort(key=lambda index: ways[readings[index].path[0]])
-        results: list[list[Strand]] = [[reading] for reading in readings]
+        results: list[list[Strand[Carry]]] = [[reading] for reading in readings]
         for index in chosen_ones:
             if live <= 1:
                 break
@@ -350,23 +355,23 @@ class LiveSet[Carry](Sides[Carry]):
                 ]
         return [reading for result in results for reading in result]
 
-    def _merged(self, readings: list[Strand]) -> list[Strand]:
+    def _merged(self, readings: list[Strand[Carry]]) -> list[Strand[Carry]]:
         """``readings`` with every two that meet merged into one. A cheap key
         goes first — where it stands, the sub-runs it still has to settle, its
         depth and top frame — and only readings sharing it pay the full
         control state (:func:`meeting`)."""
         if len({reading.side[1] for reading in readings}) == len(readings):
             return readings  # no two stand together
-        cheap: dict[tuple[Any, ...], int] = {}
+        cheap: dict[Near, int] = {}
         for reading in readings:
             place = near(reading.side)
             cheap[place] = cheap.get(place, 0) + 1
-        groups: dict[Any, list[Strand]] = {}
+        groups: dict[int | Meeting, list[Strand[Carry]]] = {}
         for index, reading in enumerate(readings):
             alone = cheap[near(reading.side)] == 1
             key = index if alone else meeting(reading.side)
             groups.setdefault(key, []).append(reading)
-        out: list[Strand] = []
+        out: list[Strand[Carry]] = []
         for group in groups.values():
             kept = group[0]
             for other in group[1:]:
@@ -374,7 +379,7 @@ class LiveSet[Carry](Sides[Carry]):
             out.append(kept)
         return out
 
-    def _met(self, one: Strand, other: Strand) -> Strand:
+    def _met(self, one: Strand[Carry], other: Strand[Carry]) -> Strand[Carry]:
         """Two readings that met, as one: equal values keep the later way (the
         take); different values are ranked at the split where they parted —
         the first whose choice both did not roll back (:func:`ranked_level`).
@@ -415,12 +420,12 @@ def _past(pos: int, bound: str) -> ProbeFork:
     return ProbeFork(f"live set at {pos}: {bound}; the gated engine decides", pos)
 
 
-def _ways(readings: list[Strand]) -> set[int]:
+def _ways[Carry](readings: list[Strand[Carry]]) -> set[int]:
     """The ways of the set's own boundary its readings still stand for."""
     return {reading.path[0] for reading in readings}
 
 
-def _crowded(readings: list[Strand], behind: int) -> list[int]:
+def _crowded[Carry](readings: list[Strand[Carry]], behind: int) -> list[int]:
     """The places ahead of ``behind`` where readings that did not merge stand
     together."""
     count: dict[int, int] = {}

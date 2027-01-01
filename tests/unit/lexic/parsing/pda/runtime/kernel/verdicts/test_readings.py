@@ -4,12 +4,10 @@ the answer is ``test_liveset.py``'s."""
 
 from __future__ import annotations
 
-from typing import Any
-
 import pytest
 
 from lexic.parsing.earley.kernel.forest.support.ambiguity import same_value
-from lexic.parsing.pda.runtime.admission import Floor, Side
+from lexic.parsing.pda.runtime.admission import Boundary, Floor, Side
 from lexic.parsing.pda.runtime.kernel.verdicts import readings
 from lexic.parsing.pda.runtime.kernel.verdicts.readings import (
     Level,
@@ -25,7 +23,7 @@ from tests.unit.lexic.parsing.pda.runtime.kernel.verdicts.side_support import (
 )
 
 
-def _auditing(winner: tuple[int, list[Any]] | None) -> Side:
+def _auditing(winner: tuple[int, list[str]] | None) -> Side:
     """An open side inside one attempt entry's sub-run: under audit with
     ``winner`` found, or still trying its entry when ``None``."""
     floor: Floor = (0, 0, [], [], None, (flat_clone(), [], 2, winner, None))
@@ -72,7 +70,7 @@ def test_readings_meet_only_where_they_share_a_future(
     ids=["one-winner", "two-winners"],
 )
 def test_readings_under_audit_are_compared_by_their_winners(
-    monkeypatch, theirs: list[Any], agree: bool
+    monkeypatch, theirs: list[str], agree: bool
 ) -> None:
     """Two readings in one entry's audit whose winners end alike meet; what
     they built is their winners too, so winners that differ are ranked, not
@@ -86,28 +84,32 @@ def test_readings_under_audit_are_compared_by_their_winners(
     assert same_value(*built) is agree
 
 
-def _through(path: tuple[int, ...], keys: tuple[str, ...]) -> Strand:
-    """A reading along ``path`` through splits keyed ``keys``, the set's own first."""
-    levels = tuple(Level([], 0, {}, (key,)) for key in keys)
+def _key(at: int) -> Boundary:
+    """The key of a two-way boundary at ``at``."""
+    return at, 0, (), 2
+
+
+def _through(path: tuple[int, ...]) -> Strand:
+    """A reading along ``path`` through splits at 0, 1, ..., the set's own first."""
+    levels = tuple(Level([], at, {}, _key(at)) for at in range(len(path)))
     return Strand(completed_side(5, []), path, ((),) * len(path), levels)
 
 
 @pytest.mark.parametrize(
     ("survivors", "plan"),
     [
-        ([(1, 0, 1)], [("b", 0), ("c", 1)]),
-        ([(1, 0, 1), (1, 0, 1)], [("b", 0), ("c", 1)]),
-        ([(1, 0, 1), (1, 0, 0)], [("b", 0)]),
+        ([(1, 0, 1)], [(1, 0), (2, 1)]),
+        ([(1, 0, 1), (1, 0, 1)], [(1, 0), (2, 1)]),
+        ([(1, 0, 1), (1, 0, 0)], [(1, 0)]),
         ([(1, 0, 1), (1, 1, 1)], []),
         ([(1, 0, 1), (1,)], []),
     ],
     ids=["one", "agreeing", "parting-later", "parting-at-once", "one-not-there-yet"],
 )
 def test_a_decided_sets_survivors_plan_the_boundaries_ahead(
-    survivors: list[tuple[int, ...]], plan: list[tuple[str, int]]
+    survivors: list[tuple[int, ...]], plan: list[tuple[int, int]]
 ) -> None:
     """Past the set's own split, each split every survivor came through the
     same way is planned, in order, until one parts or has not reached it."""
-    keys = ("a", "b", "c")
-    through = [_through(path, keys[: len(path)]) for path in survivors]
-    assert planned(through) == [((key,), way) for key, way in reversed(plan)]
+    through = [_through(path) for path in survivors]
+    assert planned(through) == [(_key(at), way) for at, way in reversed(plan)]
