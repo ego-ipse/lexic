@@ -29,7 +29,7 @@ from lexic.parsing.pda.analysis.cursors import (
     Scope,
     Site,
 )
-from lexic.parsing.pda.analysis.demote import demote_loop
+from lexic.parsing.pda.analysis.demote import demote_loop, store_loop_gate
 from lexic.parsing.pda.analysis.gates.kwindow import FOLLOW_LOOP_K
 from lexic.parsing.pda.analysis.gates.noise import noise_greedy_licensed
 from lexic.parsing.pda.analysis.gates.windows import (
@@ -103,25 +103,70 @@ def defer_stop_set(
     """
     items, k = at
     note = f"{scope.rule}[{k}]: loop stop-set applied"
-    first = analysis.atom_first(items[k].atom)
-    soft = analysis.cont_at(items, k, scope.tail)
-    loopback = soft.subtract(
-        analysis.structural_cont_at(items, k, scope.structural_tail)
-    )
     if unexited:
-        if first.overlaps(loopback):
-            heads = first.subtract(first.subtract(loopback))
-            analysis.taxonomy.loops.deferred[id(items[k])] = deferred_loopback(
-                analysis.follows.windows(FOLLOW_LOOP_K), scope.rule, heads
-            )
+        if mark_loopback(analysis, at, scope):
             notes.picks_extent(f"{note} (runs longest, deferred)", STOP_SET)
             return
         notes.picks_extent(f"{note} (runs longest)", STOP_SET)
         return
-    if first.overlaps(loopback) and _swallows_a_site(analysis, scope.rule, first):
+    first = analysis.atom_first(items[k].atom)
+    meets = first.overlaps(_loopback_at(analysis, at, scope))
+    if meets and _swallows_a_site(analysis, scope.rule, first):
         notes.hard.append(f"{scope.rule}[{k}]: loop stop-set meets a loopback")
         return
     notes.stop_sets.append(note)
+
+
+def file_exit_gate(
+    analysis: Oracle,
+    at: tuple[Sequence[IrItem], int],
+    scope: Scope,
+    notes: Notes,
+    gate: tuple[tuple[CharSet, ...], ...],
+) -> None:
+    """File the stop-set of item ``k`` (``at`` is ``(items, k)``) whose exits
+    two characters decide, as ``gate`` does. It answers for the exits alone: at
+    every other character it takes, so a loopback, which is no exit, defers the
+    loop as an unexited one (:func:`defer_stop_set`).
+    """
+    items, k = at
+    notes.picks_extent(
+        f"{scope.rule}[{k}]: loop stop-set applied (exit decided two deep)", STOP_SET
+    )
+    if STOP_SET in notes.grants:
+        store_loop_gate(analysis, items[k], gate)
+        mark_loopback(analysis, at, scope)
+
+
+def _loopback_at(
+    analysis: Oracle, at: tuple[Sequence[IrItem], int], scope: Scope
+) -> CharSet:
+    """What only a repetition's next iteration takes after item ``k``: its soft
+    continuation, less its structural one."""
+    items, k = at
+    return analysis.cont_at(items, k, scope.tail).subtract(
+        analysis.structural_cont_at(items, k, scope.structural_tail)
+    )
+
+
+def mark_loopback(
+    analysis: Oracle, at: tuple[Sequence[IrItem], int], scope: Scope
+) -> bool:
+    """Mark item ``k`` (``at`` is ``(items, k)``) as deferred where its FIRST
+    meets a loopback: it runs on through a stop there.
+
+    :returns: Whether it met one.
+    """
+    items, k = at
+    first = analysis.atom_first(items[k].atom)
+    loopback = _loopback_at(analysis, at, scope)
+    if not first.overlaps(loopback):
+        return False
+    heads = first.subtract(first.subtract(loopback))
+    analysis.taxonomy.loops.deferred[id(items[k])] = deferred_loopback(
+        analysis.follows.windows(FOLLOW_LOOP_K), scope.rule, heads
+    )
+    return True
 
 
 def deferred_loopback(follows: FollowWindows, name: str, heads: CharSet) -> Loopback:

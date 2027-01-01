@@ -363,6 +363,19 @@ def test_a_leaf_an_entry_lands_on_is_run_by_no_owner() -> None:
     assert [loop.name for loop in deferral.unowned] == ["r[0]", "r[0]"]
 
 
+@pytest.mark.parametrize("beside", ["", 'p ::= q ";"\n'], ids=["alone", "an-exit"])
+def test_an_exit_elsewhere_does_not_hide_a_loop(beside: str) -> None:
+    """A rule that leaves the loop at ``;`` gates it there, and its stops at
+    ``a`` are lost all the same."""
+    source = """root ::= q r*
+q ::= "a" | [a;]+
+r ::= "a" [b;]*
+"""
+    deferral = _program(source + beside).deferral
+    assert isinstance(deferral, Deferral)
+    assert [loop.name for loop in deferral.unowned] == ["q[0]"]
+
+
 def test_a_loop_held_wherever_it_runs_is_not_named(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

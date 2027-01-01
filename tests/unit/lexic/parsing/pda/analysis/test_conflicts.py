@@ -190,6 +190,21 @@ def test_an_unexited_stop_set_meeting_a_loopback_is_deferred() -> None:
     assert loopback.positions("<a\\nb\\c>") == [2]
 
 
+def test_a_loop_gated_at_its_exits_is_deferred_at_its_loopback() -> None:
+    """``;`` leaves ``q`` for ``p``'s literal, which two characters decide; an
+    ``a`` may open ``r``, which they say nothing about."""
+    source = """root ::= q r* | "b" p
+q ::= "a" | [a;]+
+r ::= "a" [b;]*
+p ::= q ";b"
+"""
+    demoted, _conflicts = stop_set_notes(source, "q")
+    assert "q[0]: loop stop-set applied (exit decided two deep)" in demoted
+    _analysis_of, loopbacks = _deferred(source)
+    assert len(loopbacks) == 1
+    assert loopbacks[0].at("aab", 1) and not loopbacks[0].at("a;ab", 1)
+
+
 def test_a_deferred_loop_followed_by_the_input_end_is_windowless() -> None:
     """``item+`` at the start rule: an empty FOLLOW window admits every
     position a head character stands at, so the loopback keeps no window."""

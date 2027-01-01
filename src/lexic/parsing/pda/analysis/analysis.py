@@ -33,6 +33,7 @@ from lexic.parsing.pda.analysis.conflicts import (
     attempt_spec,
     defer_stop_set,
     file_attempt_loop,
+    file_exit_gate,
     greedy_exact,
     same_ref_extent_split,
     soft_gap_conflict,
@@ -641,7 +642,6 @@ class GrammarAnalysis(IrLeaf[IrSelf, IrSelf]):
         (:func:`~.gates.kwindow.stop_exit_gate`): a stop set alone would stop at
         every exit, and the take a later character needs would die there.
         """
-        note = f"{scope.rule}[{k}]: loop stop-set applied"
         first = self.atom_first(items[k].atom)
         hard = self.hard_cont_at(items, k, scope.hard_tail)
         exits = first.subtract(first.subtract(hard))
@@ -657,9 +657,7 @@ class GrammarAnalysis(IrLeaf[IrSelf, IrSelf]):
             else None
         )
         if gate is not None:
-            notes.picks_extent(f"{note} (exit decided two deep)", STOP_SET)
-            if STOP_SET in notes.grants:
-                demote.store_loop_gate(self, items[k], gate)
+            file_exit_gate(self, (items, k), scope, notes, gate)
         elif not run_decides(self, (items, k), scope, notes, not exits.is_empty()):
             defer_stop_set(self, (items, k), scope, notes, exits.is_empty())
 

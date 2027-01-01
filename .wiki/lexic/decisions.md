@@ -1330,7 +1330,11 @@ hard, so its rule islands and Earley answers:
    because the FOLLOW_k fixpoint treats an empty tail as its bottom rather than
    as "the input may end here": a rule only gets an end window if the input
    can really end after it. A delegate's analysis withholds this grant,
-   because its end is not the document's.
+   because its end is not the document's. The gate answers for its exits alone.
+   At any other character it takes, so where the next round of an enclosing
+   repetition can start there, the loop is marked as in 3: without the mark a
+   program called itself complete while this loop ran past stops
+   (`conflicts.file_exit_gate`).
 2. **It is decided where its run ends** (`gates/sites.run_decides`, below).
 3. **It runs longest.** FIRST of the loop's atom misses the hard continuation,
    so no clone subtracts anything and the loop takes every character it can.

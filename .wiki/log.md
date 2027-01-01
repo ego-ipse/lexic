@@ -3139,3 +3139,8 @@ gone, and so is what the restart lost, the parks of an arm choice.
 
 `decisions.md`'s stop-set entry: `Deferral.unowned`, kept also where a program
 has marked loops and no owner.
+
+## A loop gated at its exits is marked at its loopbacks too (2027-01-01)
+
+`decisions.md`, a stop-set's first condition: the two-deep gate decides exits
+only, so the loop carries a deferred mark for every other stop.
