@@ -38,6 +38,7 @@ from lexic.parsing.pda.analysis.cursors import (
     ConflictCtx,
     FeedCtx,
     FollowPass,
+    Oracle,
     Scope,
     Site,
 )
@@ -402,7 +403,7 @@ def item_nullable(d: GrammarAnalysis, item: IrItem) -> bool:
     return item.vanishes(d.nullable)
 
 
-def seq_nullable(d: GrammarAnalysis, items: Sequence[IrItem]) -> bool:
+def seq_nullable(d: Oracle, items: Sequence[IrItem]) -> bool:
     """Whether every item in a sequence arm is nullable (empty arm → True)."""
     return all(item.vanishes(d.nullable) for item in items)
 
