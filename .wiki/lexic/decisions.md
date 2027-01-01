@@ -2927,7 +2927,7 @@ completions have no other consumer. Expansion files their families back.
 
 **Decision:** a benchmark case may carry `Messages`, and its rows then parse
 every message of a list in turn through `CompiledGrammar.parse`. `vyx-mixed`
-holds unlike packets of 1 to 12 lines, `vyx-long` one line kind over 16 and 64.
+holds unlike packets of 1 to 12 lines, `vyx-long` one line kind over 8 and 32.
 The lists are what the comparison base's predictive engine answers as Earley
 does, one list for the plain grammar and one under `@lexical`.
 
@@ -2939,7 +2939,7 @@ half as long again, and nothing in the gate said so.
 answer the head lost, which is the loss worth seeing. A packet the head declines
 stays in and pays for its Earley run.
 
-**Why two cases:** a declined packet of 64 lines costs hundreds of times what a
+**Why two cases:** a declined packet of 32 lines costs hundreds of times what a
 short one does. In one sum it would hide any change to the rest.
 
 **What they do not say:** a gain shows in neither, and half of the packets use

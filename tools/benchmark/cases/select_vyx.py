@@ -76,9 +76,30 @@ The packets kept are the first that qualify, and that many for EACH of
 :data:`NEWLINES`: the base answers far fewer of the escaped ones by itself, so
 one count for both would leave them hardly any room in the sum."""
 
-LONG_LINES = ("x", "k=v", "a: b=c", "T:n=o:a")
-LONG_COUNTS = (16, 64)
-"""The packets that repeat one line, and how often."""
+LONG_LINES = (
+    "x",
+    "a b",
+    "k=v",
+    "k=",
+    "a=b c=d",
+    "a=|b|c",
+    "a=^b",
+    'a="b c"',
+    "a: b",
+    "a: b=c",
+    "a/b: c=_",
+    "T:n=o:a",
+    "- a",
+    "- a b=c",
+    "# a b",
+    "$t [2]{a b}:",
+    "S:n={a b}",
+)
+LONG_COUNTS = (8, 32)
+"""The packets that repeat one line, and how often.
+
+``D:{a=b}`` is not among them: 64 of it took the first base 200 ms, more than
+64 of every other line together, so it would have been the row."""
 
 NEWLINES = ("\n", "\\n")
 """A body's two spellings: over real lines, or on one with escaped ends."""
@@ -211,7 +232,7 @@ def rendered(revision: str, plain: Chosen, marked: Chosen) -> str:
             for line, count, newline in chosen.long
         )
         lines.append("    ),")
-    lines.extend([")", '"""One line kind over 16 and 64 lines."""', ""])
+    lines.extend([")", '"""One line kind over 8 and 32 lines."""', ""])
     return "\n".join(lines)
 
 

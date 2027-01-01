@@ -21,3 +21,8 @@ They have two rows each, `lexic-pda` and `lexic-lex`. A pass goes through
 `CompiledGrammar.parse`, so a packet the predictive engine declines pays for its
 Earley run. Half of `vyx-mixed`'s packets spell their line ends as `\n`, on one
 line, because that is where vyx is ambiguous.
+
+`vyx-long` holds only what the base answers by itself. Under `@lexical` that
+leaves out long packets of most key-value lines with escaped line ends (`k=v`,
+`a: b=c`, `T:n=o:a`), so a green `vyx-long` / `lexic-lex` does not mean that long
+lexical packets are fast.
