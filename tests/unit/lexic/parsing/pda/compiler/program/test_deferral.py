@@ -13,6 +13,7 @@ from __future__ import annotations
 import pytest
 
 from lexic.compile import Directives, compile_text
+from lexic.parsing.pda.compiler.program import lower
 from lexic.parsing.pda.compiler.program.deferral import (
     SPAN_OPS,
     Deferral,
@@ -34,10 +35,14 @@ from lexic.parsing.pda.compiler.program.opcodes import (
 )
 from lexic.parsing.pda.core.charsets import CharSet
 from lexic.parsing.pda.core.loopback import Loopback
+from lexic.parsing.pda.runtime import matchers
+from lexic.parsing.pda.runtime.kernel import driver, execution
+from lexic.parsing.pda.runtime.matchers import match_cc
 from lexic.parsing.products import model_product
 from tests.paths import GROUND_TRUTH
 from tests.unit.lexic.parsing.pda.runtime.kernel.deferral.deferral_support import (
     fuzz_grammar,
+    watched,
 )
 from tools.benchmark.cases.directives import DIRECTIVES
 
@@ -115,6 +120,7 @@ def test_the_vyx_lexical_seat_defers_to_its_separator_alone() -> None:
     assert deferral.loopbacks == (SEPARATOR,)
     assert deferral.shared
     assert deferral.withheld == ()
+    assert deferral.unowned == ()
 
 
 def test_an_owner_arm_is_a_framed_clones_and_marks_only_its_owners() -> None:
@@ -126,6 +132,7 @@ def test_an_owner_arm_is_a_framed_clones_and_marks_only_its_owners() -> None:
     assert marked
     for clone, arm in marked:
         assert not clone.leaf
+        assert arm.deferred is not None
         assert len(arm.deferred) == arm.n
         for i, loopback in enumerate(arm.deferred):
             if loopback is not None:
@@ -200,7 +207,7 @@ def test_a_repetition_inside_the_owner_withholds_the_inner_run() -> None:
     repetition itself — owns the stops."""
     program = _program(ENCLOSED)
     deferral = program.deferral
-    assert deferral is not None
+    assert isinstance(deferral, Deferral)
     assert deferral.withheld
     assert all(name.endswith("[0]") for name in deferral.withheld)
     owners = _owners(program)
@@ -210,6 +217,179 @@ def test_a_repetition_inside_the_owner_withholds_the_inner_run() -> None:
             for arm in clone_arms(clone):
                 assert arm.kinds[0] == OP_GRP
                 assert arm.his[0] == -1
+
+
+# ── loops without an owner ─────────────────────────────────────────────
+
+NOBODY = """root ::= r* q+
+q ::= r | s+
+r ::= "a"
+s ::= [a;]+
+"""
+"""``s``'s run stands in a loop whose iterations push frames: no item can hold
+its stops."""
+
+ELSEWHERE = """root ::= q*
+q ::= r | r s | s+
+r ::= "b" ";"?
+s ::= "a" | [ab]+
+"""
+"""``s``'s run has an owner where ``q``'s third arm repeats it, and is withheld
+where another arm runs it: its stops are not held everywhere."""
+
+
+WITHIN = """root ::= p+ q*
+p ::= "ab" q+
+q ::= [b;]+
+"""
+"""``p``'s repeated ``q`` is withheld, and the run stands inside it."""
+
+BEHIND_AN_ATTEMPT = """root ::= q+
+q ::= r [ab]* | [ab]+
+r ::= [a;]+
+s ::= "b"
+"""
+"""``q``'s entries are attempted, and ``r`` runs where one lands, with no item
+over it."""
+
+LANDED = """root ::= q* s*
+q ::= "a" r | [ab]+ | [b;] r
+r ::= [b;]*
+s ::= "ba"
+"""
+"""The same, where the entry is a dispatch clone that lands on the leaf."""
+
+MANDATORY = """root ::= s? q+ r*
+q ::= r [ab]* | "b"+
+r ::= [a;]+
+s ::= [a;]* "b"
+"""
+"""``root`` owns ``q``'s attempted rounds; its first one is entered instead."""
+
+HELD = """root ::= q* s*
+q ::= s | r [b;]*
+r ::= [a;]+
+s ::= "b"
+"""
+"""``r``'s run has a loopback, and an item holds it wherever it runs."""
+
+
+def _unparked(source: str, text: str, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The marked class loops that ran past one of their stops in a parse of
+    ``text`` while no take over that run was parked: asked of the run, not of
+    the tables the marking reads."""
+    marked: dict[tuple[int, int], tuple[str, Loopback]] = {}
+    ran: list[tuple[str, int, int]] = []
+
+    def marking(roots: list[FlatClone]) -> Deferral | None:
+        """The marking, with the item marks it consumes read first."""
+        for clone in all_clones(roots):
+            for arm in clone_arms(clone):
+                for i, loopback in enumerate(arm.deferred or ()):
+                    if loopback is not None:
+                        marked[id(arm), i] = (f"{clone.name}[{i}]", loopback)
+        return mark_deferred(roots)
+
+    def matching(text: str, arm: FlatArm, i: int, pos: int) -> int:
+        """The matcher, noting a marked run that passes a stop."""
+        end = match_cc(text, arm, i, pos)
+        name, loopback = marked.get((id(arm), i), ("", None))
+        if loopback and any(loopback.at(text, at) for at in range(pos + 1, end)):
+            ran.append((name, pos, end))
+        return end
+
+    monkeypatch.setattr(lower, "mark_deferred", marking)
+    for module in (matchers, execution, driver):
+        monkeypatch.setattr(module, "match_cc", matching)
+    compiled = compile_text(source, cache_key=f"unparked-{hash(source)}")
+    product = model_product(compiled.codegen_grammar, compiled.product)
+    kernel, _answer = watched(compiled, product, text)
+    spans = [(park.pos, park.end) for park in kernel.parks_made]
+    assert ran
+    return [
+        name
+        for name, pos, end in ran
+        if not any(start <= pos and end <= stop for start, stop in spans)
+    ]
+
+
+def test_a_program_whose_loops_have_no_owner_names_them() -> None:
+    """Nothing can park, so no text defers; the record still says which loops
+    drop their stops."""
+    program = _program(NOBODY)
+    deferral = program.deferral
+    assert isinstance(deferral, Deferral)
+    assert deferral.loopbacks == ()
+    assert deferral.positions("aa;a") == []
+    assert not _marked_arms(program)
+    assert [(loop.name, loop.run) for loop in deferral.unowned] == [
+        ("s[0]", (frozenset("a;"), False))
+    ]
+
+
+@pytest.mark.parametrize(
+    ("source", "text", "loops"),
+    [
+        (NOBODY, "a;a", ["s[0]"]),
+        (ELSEWHERE, "aab;b", ["s[0]"]),
+        (WITHIN, "abb;", ["q[0]"]),
+        (BEHIND_AN_ATTEMPT, ";;;ab", ["q-arm1[1]", "r[0]"]),
+        (MANDATORY, "a;ba;", ["q-arm1[1]", "r[0]"]),
+    ],
+    ids=[
+        "nobody",
+        "elsewhere",
+        "within",
+        "behind-an-attempt",
+        "mandatory",
+    ],
+)
+def test_a_loop_that_runs_past_a_stop_nobody_parks_is_named(
+    source: str, text: str, loops: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """However the run is reached, the program says that its stops are lost."""
+    unparked = _unparked(source, text, monkeypatch)
+    deferral = _program(source).deferral
+    assert isinstance(deferral, Deferral)
+    assert sorted(loop.name for loop in deferral.unowned) == loops
+    assert unparked and set(unparked) <= set(loops)
+
+
+def test_a_leaf_an_entry_lands_on_is_run_by_no_owner() -> None:
+    """No frame walks a dispatch clone's item, so it owns nothing."""
+    deferral = _program(LANDED).deferral
+    assert isinstance(deferral, Deferral)
+    assert deferral.withheld == ()
+    assert [loop.name for loop in deferral.unowned] == ["r[0]", "r[0]"]
+
+
+def test_a_loop_held_wherever_it_runs_is_not_named(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every run past a stop is parked, and the program calls itself complete."""
+    deferral = _program(HELD).deferral
+    assert isinstance(deferral, Deferral)
+    assert deferral.unowned == ()
+    assert _unparked(HELD, "a;a", monkeypatch) == []
+
+
+@pytest.mark.parametrize(
+    ("source", "loop", "run"),
+    [(ELSEWHERE, "s[0]", "ab"), (WITHIN, "q[0]", "b;")],
+    ids=["the-item-itself", "inside-the-item"],
+)
+def test_a_loop_owned_in_one_place_and_withheld_in_another_is_named(
+    source: str, loop: str, run: str
+) -> None:
+    """An owner elsewhere does not hold the stops of the run nobody holds."""
+    program = _program(source)
+    deferral = program.deferral
+    assert isinstance(deferral, Deferral)
+    assert _owners(program)
+    assert deferral.withheld
+    assert {(found.name, found.run) for found in deferral.unowned} == {
+        (loop, (frozenset(run), False))
+    }
 
 
 # ── sub-run roots that can hold a park ─────────────────────────────────

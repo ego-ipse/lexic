@@ -1320,7 +1320,12 @@ still granted; the flattener marks the frame-level item that OWNS the span —
 the span item whose frame-less descent reaches the loop, or the attempt-gated
 iteration with a leaf payload — and the items a repeated item inside the
 payload would also own are withheld (`program/deferral.py`, `mark_deferred`;
-`PdaProgram.deferral`, `FlatArm.deferred`, `FlatClone.park_root`). The parse
+`PdaProgram.deferral`, `FlatArm.deferred`, `FlatClone.park_root`). A loop
+that something else than an owner runs, somewhere, still runs longest there and
+parks nothing: an item that owns nothing, an attempt's entry that lands on a
+leaf, the mandatory rounds of an attempted loop. The program names it
+(`Deferral.unowned`), also where it has no owner at all, so that whoever
+compares a reading's ends can know that one may be missing. The parse
 entry (`kernel.kernel_for`) finds the candidate window positions once per text
 (`Loopback.positions`); a text with none runs the plain kernel and pays
 nothing. On a text with one the DEFERRING kernel (`runtime/kernel/deferral/`)

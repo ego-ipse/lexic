@@ -3117,3 +3117,8 @@ resumed iteration ends at its stop. The limits are listed there.
 
 `decisions.md`: a set runs once. The run without ledgers and its restart are
 gone, and so is what the restart lost, the parks of an arm choice.
+
+## A program names the loops whose stops nobody holds (2026-12-31)
+
+`decisions.md`'s stop-set entry: `Deferral.unowned`, kept also where a program
+has marked loops and no owner.

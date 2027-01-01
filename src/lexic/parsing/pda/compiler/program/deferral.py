@@ -7,9 +7,16 @@ state the take commits and resume a stop from. Marking lifts each loop's mark
 (:attr:`~lexic.parsing.pda.compiler.program.flatten.FlatArm.deferred`, set
 per item by the flattener) onto its owner's arm, and clears it everywhere else,
 so a frame-less run carries no mark and the kernel tests one slot per span.
+
+A loop no item can own still runs longest, and nobody holds its stops: the
+program NAMES it (:class:`Unowned`), so that whoever compares the ends of a
+reading can know that one may be missing.
 """
 
 from __future__ import annotations
+
+from collections.abc import Iterator
+from typing import NamedTuple
 
 from lexic.parsing.pda.compiler.program.flatten import (
     FlatArm,
@@ -22,6 +29,8 @@ from lexic.parsing.pda.compiler.program.flatten import (
 from lexic.parsing.pda.compiler.program.opcodes import (
     BUILD_DISPATCH,
     GATE_ATTEMPT,
+    OP_CC,
+    OP_CC1,
     OP_GRP,
     OP_LEAF1,
     OP_REF,
@@ -32,12 +41,27 @@ from lexic.parsing.pda.compiler.program.opcodes import (
 )
 from lexic.parsing.pda.core.loopback import Loopback
 
-__all__ = ["Deferral", "mark_deferred"]
+__all__ = ["Deferral", "Unowned", "mark_deferred"]
 
 SPAN_OPS = (OP_V1, OP_VRUN, OP_VSTR, OP_VDISP, OP_LEAF1)
 """The item codes whose frame-less descent the driver matches as ONE span
 (``PdaKernel._match_span``): where a deferred run stands inside the payload,
 the item owns the span's stops."""
+
+
+class Unowned(NamedTuple):
+    """A deferred loop whose stops no item holds: it takes the longest run and
+    parks nothing.
+
+    :ivar name: The loop's item, ``clone[i]``.
+    :ivar loopback: Where the loop could have stopped.
+    :ivar run: The class it runs over, as the matcher's ``(chars, negated)``
+        pair, or ``None`` where its item is not one class.
+    """
+
+    name: str
+    loopback: Loopback
+    run: tuple[frozenset[str], bool] | None
 
 
 class Deferral:
@@ -50,15 +74,24 @@ class Deferral:
         loop the attempt-inline path runs, a framed loop whose iterations
         push frames, or an owner a repetition encloses — each runs the base
         way, longest, and the stops inside it are not held.
+    :ivar unowned: The loops whose stops are held nowhere, or not everywhere
+        they run: each one that something else than an owner runs.
     """
 
-    __slots__ = ("loopbacks", "shared", "withheld")
+    __slots__ = ("loopbacks", "shared", "withheld", "unowned")
 
-    def __init__(self, loopbacks: tuple[Loopback, ...], withheld: tuple[str, ...]):
-        """Bind the distinct loopbacks and the items no owner took."""
+    def __init__(
+        self,
+        loopbacks: tuple[Loopback, ...],
+        withheld: tuple[str, ...],
+        unowned: tuple[Unowned, ...] = (),
+    ) -> None:
+        """Bind the distinct loopbacks, the items no owner took and the loops
+        left without one."""
         self.loopbacks = loopbacks
         self.shared = len(loopbacks) == 1
         self.withheld = withheld
+        self.unowned = unowned
 
     def positions(self, text: str) -> list[int]:
         """Every candidate stop in ``text``, ascending: a position some
@@ -79,7 +112,8 @@ class Deferral:
 def mark_deferred(roots: list[FlatClone]) -> Deferral | None:
     """Lift every deferred loop's mark onto its owner's arm, mark the attempt
     sub-run roots that can hold a park, and return the program's deferral —
-    ``None`` where no owner commits a deferred span.
+    ``None`` where nothing is deferred. A program whose loops have no owner at
+    all has no loopbacks, so no text of it defers, and names them.
 
     An owner is an item of a FRAMED clone's arm: a span item whose frame-less
     payload holds a deferred run (:data:`SPAN_OPS`), an attempt-gated
@@ -103,9 +137,10 @@ def mark_deferred(roots: list[FlatClone]) -> Deferral | None:
             if found:
                 owners[id(arm)] = found
                 arms[id(arm)] = arm
+    unowned = _unowned(clones, owners)
     for arm in marks.arms:
         arm.deferred = None
-    if not owners:
+    if not owners and not unowned:
         return None
     loopbacks: dict[Loopback, None] = {}
     for key, found in owners.items():
@@ -113,7 +148,7 @@ def mark_deferred(roots: list[FlatClone]) -> Deferral | None:
         arm.deferred = tuple(found.get(i) for i in range(arm.n))
         loopbacks.update(dict.fromkeys(found.values()))
     _mark_park_roots(clones, {id(arms[key]) for key in owners})
-    return Deferral(tuple(loopbacks), tuple(withheld))
+    return Deferral(tuple(loopbacks), tuple(withheld), unowned)
 
 
 class _Marks:
@@ -182,7 +217,7 @@ def _owned(
         held = marks.holds(payload) if isinstance(payload, FlatClone) else None
         if mark is None and held is None:
             continue
-        gated = kind in (OP_REF, OP_GRP) and arm.gate_kinds[i] == GATE_ATTEMPT
+        gated = _attempts(arm, i)
         if held is not None and (gated or kind in SPAN_OPS):
             if marks.encloses(payload, (arm, i)):
                 withheld.append(f"{name}[{i}]")
@@ -193,6 +228,87 @@ def _owned(
         elif mark is not None or isinstance(payload, FlatClone) and payload.leaf:
             withheld.append(f"{name}[{i}]")
     return found
+
+
+def _attempts(arm: FlatArm, i: int) -> bool:
+    """Whether item ``i`` of ``arm`` is a loop that attempts its iterations."""
+    return arm.kinds[i] in (OP_REF, OP_GRP) and arm.gate_kinds[i] == GATE_ATTEMPT
+
+
+def _unowned(
+    clones: list[FlatClone], owners: dict[int, dict[int, Loopback]]
+) -> tuple[Unowned, ...]:
+    """Every marked loop without an owner, each once; read before the marks are
+    cleared.
+
+    A loop is owned where every item that runs it is: one other place to run it
+    from, and its stops are lost there.
+    """
+    held, lost = _run_from(clones, owners)
+    unowned: dict[tuple[int, int], Unowned] = {}
+    for clone, arm, i, loopback in _marked(clones):
+        if id(arm) in held - lost:
+            continue
+        run = arm.payloads[i] if arm.kinds[i] in (OP_CC, OP_CC1) else None
+        loop = Unowned(f"{clone.name}[{i}]", loopback, run)
+        unowned.setdefault((id(arm), i), loop)
+    return tuple(unowned.values())
+
+
+def _run_from(
+    clones: list[FlatClone], owners: dict[int, dict[int, Loopback]]
+) -> tuple[set[int], set[int]]:
+    """The arms an owner runs without a frame, and those something else does, by
+    id: an item that owns nothing, an attempted loop in its mandatory rounds,
+    which are entered and not attempted, or an attempt, whose entry may land on
+    a leaf with no item standing over it."""
+    held: set[int] = set()
+    lost: set[int] = set()
+    for clone in clones:
+        if clone.leaf:
+            continue
+        for arm in clone_arms(clone):
+            owned = owners.get(id(arm), {})
+            for i, payload in enumerate(arm.payloads):
+                if not isinstance(payload, FlatClone):
+                    continue
+                run = _unframed(payload)
+                if i in owned:
+                    held |= run
+                if i not in owned or _attempts(arm, i) and arm.los[i]:
+                    lost |= run
+        if clone.attempt is not None:
+            for entry in clone.attempt[1]:
+                lost |= _unframed(entry[-1])
+    return held, lost
+
+
+def _unframed(entered: FlatClone) -> set[int]:
+    """The ids of the arms that run without a frame where ``entered`` is: a
+    dispatch clone goes on to its targets, a framed one stands for itself."""
+    reached = {id(entered)}
+    work = [entered]
+    for clone in work:
+        below: list[FlatClone] = []
+        if clone.mode == BUILD_DISPATCH:
+            below = landing_targets(clone)
+        elif clone.leaf:
+            items = [item for arm in clone_arms(clone) for item in arm.payloads]
+            below = [item for item in items if isinstance(item, FlatClone)]
+        work.extend(item for item in below if id(item) not in reached)
+        reached.update(map(id, below))
+    return {id(arm) for clone in work if clone.leaf for arm in clone_arms(clone)}
+
+
+def _marked(
+    clones: list[FlatClone],
+) -> Iterator[tuple[FlatClone, FlatArm, int, Loopback]]:
+    """Every marked item: its clone, its arm, its place there and its loopback."""
+    for clone in clones:
+        for arm in clone_arms(clone):
+            for i, loopback in enumerate(arm.deferred or ()):
+                if loopback is not None:
+                    yield clone, arm, i, loopback
 
 
 def _frameless_closure(payload: FlatClone) -> list[FlatClone]:
