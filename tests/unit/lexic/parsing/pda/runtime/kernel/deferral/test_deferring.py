@@ -14,7 +14,8 @@ import pytest
 from lexic.parsing.pda.compiler.program.deferral import Deferral
 from lexic.parsing.pda.core.errors import PdaFail
 from lexic.parsing.pda.runtime.kernel.deferral.deferring import Deferring
-from lexic.parsing.pda.runtime.kernel.deferral.parks import Park
+from lexic.parsing.pda.runtime.kernel.deferral.parks import DeferralState, Park
+from lexic.parsing.pda.runtime.kernel.verdicts import liveset
 from lexic.parsing.pda.runtime.kernel.verdicts.liveset import Strand
 from lexic.parsing.products import model_product
 from tests.integration.lexic.parity.pda_parity_helpers import vyx_view
@@ -187,10 +188,11 @@ def test_a_ranked_arms_park_settles_its_floor_bare(text: str) -> None:
 # ── the base paths the deferring kernel overrides ──────────────────────
 
 
-def test_an_owners_iteration_the_loop_closes_on_drops_its_parks() -> None:
+def test_an_owners_iteration_the_loop_closes_on_drops_its_parks(monkeypatch) -> None:
     """vyx's word iteration after a line's head: where the loop closes on an
     iteration it took, the iteration's parks are dropped, and the model is
-    Earley's."""
+    Earley's. Sets settle by themselves: a witness would close the loop too."""
+    monkeypatch.setattr(liveset, "WITNESS_FROM", liveset.SET_MAX + 1)
     compiled = vyx_view("lex", "deferring-dropped")
     product = model_product(compiled.codegen_grammar, compiled.product)
     text = "!I L3< a\\nb\\nc >"
@@ -313,3 +315,69 @@ def test_a_set_on_one_side_leaves_no_stop_of_the_other_waiting() -> None:
     assert lineages.living([kept, other], 3) == {*everyone, (2,)}
     assert lineages.living([done], 3) == everyone
     assert lineages.living([kept, done], 3) == mine
+
+
+def _around_witnesses(monkeypatch: pytest.MonkeyPatch) -> list[tuple[bool, bool]]:
+    """Of every witness asked for: whether it was found, and whether the
+    deferral holds the lanes, the arms' parks and the dead ones it did before."""
+    seen: list[tuple[bool, bool]] = []
+    witnessed = vars(liveset.LiveSet)["_witnessed"]
+
+    def held(state: DeferralState) -> tuple[list[int], bool, int, int]:
+        owned = state.owned
+        dead = len(owned.dead), len(state.drained.dead)
+        return list(state.lanes), owned.arm_parks is None, *dead
+
+    def noted(self, last, stack, others):
+        before = held(self.state)
+        found = witnessed(self, last, stack, others)
+        seen.append((found is not None, held(self.state) == before))
+        return found
+
+    monkeypatch.setattr(liveset.LiveSet, "_witnessed", noted)
+    return seen
+
+
+@pytest.mark.parametrize(
+    ("source", "text", "asked"),
+    [
+        (
+            'root ::= q? r* q*\nq ::= [b;]+ | "a" s* | "b"+\n'
+            'r ::= [ab] "b"*\ns ::= [a;]* "b"\n',
+            "a;;;aba",
+            {False, True},
+        ),
+        (
+            'root ::= q+\nq ::= s | r+ ";" | [a;]* r\nr ::= [ab]\ns ::= [b;]+\n',
+            ";aba;",
+            {True},
+        ),
+        (
+            'root ::= q+\nq ::= s+ | r s* | s\nr ::= [a;]+\ns ::= "a"\n',
+            "aaabbb",
+            {False},
+        ),
+    ],
+    ids=["lanes", "arms-parks", "dead-parks"],
+)
+def test_a_witness_leaves_the_deferral_as_it_was(
+    monkeypatch: pytest.MonkeyPatch, source: str, text: str, asked: set[bool]
+) -> None:
+    """Found or not: a stop left in a lane would stand as untried, and one tried
+    under the ways a witness takes is not dead for the readings that try all."""
+    seen = _around_witnesses(monkeypatch)
+    compiled, product = built(source, "witness-leaves")
+    watched(compiled, product, text)
+    assert {found for found, _same in seen} == asked
+    assert all(same for _found, same in seen)
+
+
+def test_a_witness_that_failed_early_is_found_later() -> None:
+    """Its first drive leaves no untried stop behind for the second to meet."""
+    source = (
+        'root ::= q? r* q*\nq ::= [b;]+ | "a" s* | "b"+\n'
+        'r ::= [ab] "b"*\ns ::= [a;]* "b"\n'
+    )
+    compiled, product = built(source, "witness-again")
+    _kernel, model = watched(compiled, product, "a;;;aba")
+    assert model == earley(compiled, product, "a;;;aba")

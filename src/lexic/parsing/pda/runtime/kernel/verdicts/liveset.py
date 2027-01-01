@@ -55,6 +55,9 @@ from lexic.parsing.pda.runtime.build import Frame
 from lexic.parsing.pda.runtime.kernel.verdicts.floors import PENDING, UNSEEN
 from lexic.parsing.pda.runtime.kernel.verdicts.sides import Sides
 from lexic.parsing.pda.runtime.kernel.verdicts.witness import (
+    WITNESS_FROM,
+    WITNESS_TEXTS,
+    Last,
     Witnessed,
     bearing,
     longest,
@@ -199,62 +202,79 @@ class LiveSet[Carry](Sides[Carry]):
         :param ahead_first: A loop boundary, whose reading ahead steps first.
         :raises ProbeFork: On a decider tie, an undecidable reading, or the bound.
         """
-        kept = self._caches.scope.answered(self.stack, self.pos, len(roots))
+        kept = self._caches.scope.ahead.answered(self.stack, self.pos, len(roots))
         return kept if kept >= 0 else self._settled(roots, ahead_first)
 
     def _settled(self, roots: Sequence[Callable[[], Side]], ahead_first: bool) -> int:
         """The set itself, from its own split; a decided set leaves the live
         drive the choices its survivors share past it (:func:`planned`). One
-        that passes a bound, or that no rank decides, asks once whether its
-        last way can be witnessed (:meth:`_outlasting`). It settles on that at
-        once, but for a witness that made choices for an audit only if it
-        cannot decide: what it finds out itself answers those too."""
+        that holds :data:`WITNESS_FROM` readings asks whether its last way can
+        be witnessed (:meth:`_outlasting`), while the run affords it, and one
+        that passes a bound, or that no rank decides, once more. It settles on
+        that at once, but for a witness that made choices for an audit only if
+        it cannot decide: what it finds out itself answers those too."""
         level = Level(self.stack, self.pos, {})
         readings = [
             Strand(side, (j,), (side[7],), (level,))
             for j, side in enumerate(build() for build in roots)
         ]
-        before, asked = readings, False
+        before, ahead = readings, self._caches.scope.ahead
+        last = (roots[-1], [(one.side[1], one.side[7]) for one in readings])
+        early, asked = True, False
         found: Witnessed | None = None
         try:
             for step in range(SET_STEPS):
                 readings = self._merged(readings)
                 ways = _ways(readings)
                 if len(ways) <= 1:
-                    self._caches.scope.answers = planned(readings)
+                    ahead.answers = planned(readings)
                     return next(iter(ways))
                 before = readings
                 readings = self._stepped(readings, ahead_first and not step)
-                if len(readings) <= SET_MAX:
+                if len(readings) < WITNESS_FROM:
                     continue
-                if not asked:
-                    asked, found = True, self._outlasting(roots, before)
+                past = len(readings) > SET_MAX
+                if past and not asked and found is None:
+                    found = self._outlasting(last, before)
+                elif early:
+                    found = self._early(last, before)
+                early, asked = False, asked or past
                 if found is not None and found.sole:
-                    self._caches.scope.answers = found.answers
+                    ahead.answers = found.answers
                     return found.way
+                if not past:
+                    continue
                 readings = self._relieved(readings)
                 if len(readings) > SET_MAX and len(_ways(readings)) > 1:
                     raise _past(self.pos, f"{len(readings)} readings exceed {SET_MAX}")
             raise _past(self.pos, f"undecided after {SET_STEPS} steps")
         except ProbeFork:
-            if not asked:
-                found = self._outlasting(roots, before)
+            if found is None and not asked:
+                found = self._outlasting(last, before)
             if found is None:
                 raise
-            self._caches.scope.answers = found.answers
+            ahead.answers = found.answers
             return found.way
 
-    def _outlasting(
-        self, roots: Sequence[Callable[[], Side]], readings: list[Strand]
-    ) -> Witnessed | None:
+    def _early(self, last: Last, readings: list[Strand]) -> Witnessed | None:
+        """A witness before the set needs one, while the run affords its failing."""
+        ahead, size = self._caches.scope.ahead, len(self.text)
+        if not ahead.affords(WITNESS_TEXTS * size):
+            return None
+        found = self._outlasting(last, readings)
+        if found is None:
+            ahead.failed += size - self.pos
+        return found
+
+    def _outlasting(self, last: Last, readings: list[Strand]) -> Witnessed | None:
         """The last way, if a witness of it outlasts every other way's
         ``readings`` (:meth:`_witnessed`)."""
         others = [
             _at(reading, 0)[5]
             for reading in readings
-            if reading.path[0] != len(roots) - 1
+            if reading.path[0] != len(last[1]) - 1
         ]
-        return self._witnessed(roots, readings[0].levels[0].stack, others)
+        return self._witnessed(last, readings[0].levels[0].stack, others)
 
     def _stepped(self, readings: list[Strand], ahead_first: bool) -> list[Strand]:
         """One step: the readings furthest behind driven to where the next one
@@ -290,7 +310,7 @@ class LiveSet[Carry](Sides[Carry]):
 
     def _witnessed(
         self,
-        roots: Sequence[Callable[[], Side]],
+        last: Last,
         stack: list[Frame[Carry]],
         others: list[list[int]],
     ) -> Witnessed | None:
@@ -298,16 +318,14 @@ class LiveSet[Carry](Sides[Carry]):
         asked for only over the whole text under leftmost-longest, and where the
         set is shown everything (:meth:`_all_shown`)."""
         scope = self._caches.scope
-        if scope.witness is not None or not scope.whole():
-            return None
-        if not self._takes_longest() or not self._all_shown():
+        if not (scope.asks() and self._takes_longest() and self._all_shown()):
             return None
         audits = len(self._caches.audits)
         return witnessed(
             self.text,
-            (roots, stack),
+            (last[1], stack),
             others,
-            lambda build: longest(build, self._advance, scope, audits),
+            lambda: longest(last[0], self._advance, scope, audits),
         )
 
     def _chosen(self, item: int, ways: int) -> int:

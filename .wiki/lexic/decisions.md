@@ -1003,6 +1003,18 @@ open counts as equal only where the text leaves that frame one place to end. The
 choices it proves are left as the set's answers, so one witness serves every
 line after it and the cost grows with the text, not with its square.
 
+- **Asked from four readings on** (`WITNESS_FROM`), not first past the bound: a
+  set that grows that far mostly grows on, and short packets never reach the
+  bound though they pay for most of it. On the benchmark's vyx packets that is
+  half the bytecodes of asking at the bound only. An early one that fails is
+  counted by the text before it, and the run asks early only while the failures
+  had less than four texts (`WITNESS_TEXTS`). One that is found is not counted,
+  since it takes the place of the set; counting it made each later set run full
+  and ask at its bound anyway.
+- **A witness leaves nothing behind.** It files no lane, or the stops in it
+  would stand as untried and every later witness of the set be refused. And it
+  ends where a parked stop is resumed: it takes one way at each boundary, so a
+  state that dies under it is not dead for the readings that try them all.
 - **Two drives at most.** If the first dies, its last choice is taken back once,
   for a run that read its own closer. Three, four and nine drives answered the
   same texts, over 50,244 random texts and 466 long ones.

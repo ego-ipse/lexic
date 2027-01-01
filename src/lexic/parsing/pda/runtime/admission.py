@@ -207,16 +207,14 @@ class Witness:
     :ivar audits: How many audit runs were in flight when it began.
     :ivar audited: Whether it made a choice inside a later one.
     :ivar choices: The choices it made, in order.
-    :ivar strayed: Whether the drive went on as another reading than the way's.
     """
 
-    __slots__ = ("audited", "audits", "choices", "forced", "strayed")
+    __slots__ = ("audited", "audits", "choices", "forced")
 
     audited: bool
     audits: int
     choices: list[Choice]
     forced: list[int]
-    strayed: bool
 
     def __init__(self, forced: list[int], audits: int) -> None:
         """A drive that has come to no boundary yet."""
@@ -224,7 +222,6 @@ class Witness:
         self.audited = False
         self.audits = audits
         self.choices = []
-        self.strayed = False
 
     def choose(self, key: Boundary, depth: int, under: int) -> int:
         """The way taken at the boundary ``key``: the forced one, else the last.
@@ -265,6 +262,46 @@ class Witness:
         return [*ways[:-1], ways[-1] - 1] if ways else []
 
 
+class Ahead:
+    """What one run's live sets have found out ahead of its live drive.
+
+    :ivar answers: The answers a decided live set left for the boundaries the
+        live drive meets next, last first, each with the boundary it answers
+        (:func:`~...verdicts.liveset.planned`).
+    :ivar failed: How much text stood before the early witnesses that were none.
+    """
+
+    __slots__ = ("answers", "failed")
+
+    answers: list[tuple[Boundary, int]]
+    failed: int
+
+    def __init__(self) -> None:
+        """Nothing found out yet."""
+        self.answers = []
+        self.failed = 0
+
+    def answered[Carry](self, stack: list[Frame[Carry]], pos: int, ways: int) -> int:
+        """The way a decided set already chose at this boundary, or ``-1``.
+
+        The next planned answer is the one for the boundary the live drive
+        meets next; a boundary that is not it drops the plan.
+        """
+        answers = self.answers
+        if not answers:
+            return -1
+        planned, kept = answers.pop()
+        if planned == (*control_signature(stack, pos), ways):
+            return kept
+        answers.clear()
+        return -1
+
+    def affords(self, most: int) -> bool:
+        """Whether one more early witness may fail, ``most`` characters being
+        what all of them may have had before them."""
+        return self.failed < most
+
+
 class RunScope:
     """Where one kernel's run stands in its parse — whether its text and root
     are the document's — and what its live sets already know.
@@ -273,9 +310,7 @@ class RunScope:
         whose root may end anywhere in the island's window.
     :ivar cut: Whether the run reads a truncated text, whose end is not the
         document's.
-    :ivar answers: The answers a decided live set left for the boundaries the
-        live drive meets next, last first, each with the boundary it answers
-        (:func:`~...verdicts.liveset.planned`).
+    :ivar ahead: What its live sets found out ahead (:class:`Ahead`).
     :ivar nested: How many attempt sub-runs stand on the Python stack.
     :ivar bound: How many may before one drives the rest by settling them
         (``Attempting._attempt_run``) — the parse's in-place depth, set by
@@ -290,7 +325,7 @@ class RunScope:
     """
 
     __slots__ = (
-        "answers",
+        "ahead",
         "bound",
         "catching",
         "cut",
@@ -299,7 +334,7 @@ class RunScope:
         "witness",
     )
 
-    answers: list[tuple[Boundary, int]]
+    ahead: Ahead
     bound: int
     catching: int
     cut: bool
@@ -309,7 +344,7 @@ class RunScope:
 
     def __init__(self, delegate: bool = False) -> None:
         """A run over the whole text, its sets knowing nothing yet."""
-        self.answers = []
+        self.ahead = Ahead()
         self.bound = 0
         self.catching = 0
         self.cut = False
@@ -324,20 +359,10 @@ class RunScope:
         against the text (:func:`~...matchers.stop_side_dead`)."""
         return not (self.delegate or self.cut)
 
-    def answered(self, stack: list[Frame[Any]], pos: int, ways: int) -> int:
-        """The way a decided set already chose at this boundary, or ``-1``.
-
-        The next planned answer is the one for the boundary the live drive
-        meets next; a boundary that is not it drops the plan.
-        """
-        answers = self.answers
-        if not answers:
-            return -1
-        planned, kept = answers.pop()
-        if planned == (*control_signature(stack, pos), ways):
-            return kept
-        answers.clear()
-        return -1
+    def asks(self) -> bool:
+        """Whether a set may ask for a witness here: over the whole document,
+        and not inside another one's drive."""
+        return self.witness is None and self.whole()
 
 
 class KernelCaches[Carry](IrLeaf[IrSelf, IrSelf]):

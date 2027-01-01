@@ -213,10 +213,14 @@ class Floors[Carry]:
             witness.missed(depth, pos)
 
     def _strayed(self) -> None:
-        """The drive goes on as another reading than the one it began as."""
-        witness = self._caches.scope.witness
-        if witness is not None:
-            witness.strayed = True
+        """The drive goes on as another reading than the one it began as: no
+        witness, and ended here, before what dies under the ways it takes is
+        kept as dead for the readings that try them all.
+
+        :raises ProbeFork: Where a witness is being driven.
+        """
+        if self._caches.scope.witness is not None:
+            raise ProbeFork(f"witness at {self.pos}: another reading", self.pos)
 
     def _reached(
         self, depth: int, floors: list[Floor], ledger: list[int] | None, live: bool

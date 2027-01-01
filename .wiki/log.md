@@ -1,5 +1,10 @@
 # Log
 
+## A set asks for its witness early (2027-01-01)
+
+`decisions.md`'s live-set entry: from four readings on, while the early ones
+that failed had less than four texts before them.
+
 ## What a witness's choice proves (2027-01-01)
 
 `decisions.md`'s live-set entry: a choice is ranked by the item it was made

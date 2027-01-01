@@ -58,7 +58,7 @@ from lexic.parsing.pda.runtime.kernel.kernel import (
     PdaKernel,
     kernel_for,
 )
-from lexic.parsing.pda.runtime.kernel.verdicts.witness import Witnessed
+from lexic.parsing.pda.runtime.kernel.verdicts.witness import Last, Witnessed
 from lexic.parsing.product import ProductExecutor
 
 __all__ = [
@@ -313,14 +313,11 @@ class WatchedKernel[M](PdaKernel[M]):
             self._scanned = scanned
 
     def _witnessed(
-        self,
-        roots: Sequence[Callable[[], Side]],
-        stack: list[Frame[M]],
-        others: list[list[int]],
+        self, last: Last, stack: list[Frame[M]], others: list[list[int]]
     ) -> Witnessed | None:
         """A set past its bounds asking whether its last way reaches the end of
         the text and is kept over the others: the question and its outcome."""
-        found = super()._witnessed(roots, stack, others)
+        found = super()._witnessed(last, stack, others)
         outcome = "none" if found is None else f"way {found.way} is kept"
         verdict = f"witness over {len(others)} readings: {outcome}"
         self._note(PROBE, self._here(), verdict, self._at())

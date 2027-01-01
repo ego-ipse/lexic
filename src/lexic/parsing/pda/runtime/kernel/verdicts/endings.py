@@ -75,7 +75,7 @@ class Endings[Carry](NamedTuple):
 
     def proved(self, choices: list[Choice]) -> list[tuple[Boundary, int]]:
         """The drive's own choices past the boundary as the answers a decided
-        set leaves (``RunScope.answers``), last first: up to the first one it
+        set leaves (``Ahead.answers``), last first: up to the first one it
         does not prove, whose frames another way may end later. The frame a
         choice was made under may have gone on since the boundary: its item is
         the choice's, not the one it stood in there."""

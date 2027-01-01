@@ -12,6 +12,7 @@ from lexic.parsing.pda.compiler.program.opcodes import BUILD_FOLD, BUILD_SEQ
 from lexic.parsing.pda.core.charsets import CharSet
 from lexic.parsing.pda.runtime.admission import (
     NESTING_DEPTH,
+    Ahead,
     Boundary,
     KernelCaches,
     RunScope,
@@ -325,13 +326,21 @@ def test_a_planned_answer_is_given_only_to_the_boundary_it_was_planned_for():
     """Answers are given in order, each to the boundary its key names; the
     first boundary that is not the next planned one drops the plan."""
     stack: list[Frame[IrSelf]] = []
-    scope = RunScope()
-    assert scope.answered(stack, 3, 2) == -1
+    ahead = Ahead()
+    assert ahead.answered(stack, 3, 2) == -1
     key = (*control_signature(stack, 3), 2)
-    scope.answers = [((*control_signature(stack, 5), 2), 0), (key, 1)]
-    assert scope.answered(stack, 3, 2) == 1
-    assert scope.answered(stack, 4, 2) == -1
-    assert not scope.answers
+    ahead.answers = [((*control_signature(stack, 5), 2), 0), (key, 1)]
+    assert ahead.answered(stack, 3, 2) == 1
+    assert ahead.answered(stack, 4, 2) == -1
+    assert not ahead.answers
+
+
+def test_early_witnesses_are_afforded_until_so_much_failed():
+    """One is asked for while what failed is short of the most."""
+    ahead = Ahead()
+    assert ahead.affords(50)
+    ahead.failed = 50
+    assert not ahead.affords(50)
 
 
 @pytest.mark.parametrize(

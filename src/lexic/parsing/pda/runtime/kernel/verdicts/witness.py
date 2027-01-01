@@ -11,7 +11,7 @@ the decider keeps, and the choices it made are answers the live drive reuses.
 
 A drive only witnesses for the way it was asked about. One in which a parked
 stop is resumed, or an attempted sub-run the boundary stands in fails or
-settles on another outcome, went on as some other reading (``Witness.strayed``).
+settles on another outcome, would go on as some other reading, and ends there.
 """
 
 from __future__ import annotations
@@ -29,7 +29,16 @@ from lexic.parsing.pda.runtime.kernel.verdicts.endings import (
 )
 from lexic.parsing.pda.runtime.kernel.verdicts.floors import PENDING
 
-__all__ = ["WITNESS_DRIVES", "Witnessed", "bearing", "longest", "witnessed"]
+__all__ = [
+    "Last",
+    "WITNESS_DRIVES",
+    "WITNESS_FROM",
+    "WITNESS_TEXTS",
+    "Witnessed",
+    "bearing",
+    "longest",
+    "witnessed",
+]
 
 WITNESS_DRIVES = 2
 """Drives a way gets to reach the end of the text: one that takes the most
@@ -38,13 +47,26 @@ that reads its own closer: ``x\\nx >`` under a class that holds the space and
 the ``>``. More were measured and found nothing: over 50,244 random texts and
 466 long ones, three, four and nine drives answered what two do."""
 
+WITNESS_FROM = 4
+"""Readings a set holds when it first asks for a witness. A set that grows that
+far mostly grows on, and the drive costs less than its next steps. Measured in
+bytecodes on the benchmark's vyx packets, plain and lexical: asked past the set's
+bound only, 51.5 and 20.1 million; from 4 on, 24.5 and 16.8; from 3 on, 23.0 and
+17.4. Short packets whose sets settle a step later pay more the sooner it is."""
+
+WITNESS_TEXTS = 4
+"""How many times the text the early witnesses of a run that fail may have had
+before them: what they cost in vain is in line with the text, not with its
+square. Past it a set asks at its own bound. One that is found is not counted:
+it takes the place of the set that asked, which would ask at its bound anyway."""
+
 
 class Witnessed(NamedTuple):
     """A way of a boundary a witness was found for.
 
     :ivar way: The way, in the decider's order.
     :ivar answers: The choices past it that the witness proves, as a decided
-        set leaves them (``RunScope.answers``).
+        set leaves them (``Ahead.answers``).
     :ivar sole: Whether it made none for an audit, where another arm is run to
         see if it composes too: the longest way there answers for that way only.
     """
@@ -57,35 +79,40 @@ class Witnessed(NamedTuple):
 type Build = Callable[[], Side]
 """One way a boundary can go, as a builder of its side."""
 
+type Start = tuple[int, tuple[int, int] | tuple[()]]
+"""Where one way begins, and its own step at the boundary (``Side[7]``)."""
+
+type Last = tuple[Build, Sequence[Start]]
+"""A boundary's last way, and where each of its ways begins."""
+
 
 def witnessed[Carry](
     text: str,
-    boundary: tuple[Sequence[Build], list[Frame[Carry]]],
+    boundary: tuple[Sequence[Start], list[Frame[Carry]]],
     others: list[list[int]],
-    drive: Callable[[Build], tuple[list[int], Witness] | None],
+    drive: Callable[[], tuple[list[int], Witness] | None],
 ) -> Witnessed | None:
     """The last way of a boundary, if a drive of it reaches the end of the
     text and is kept over every other reading; ``None`` otherwise.
 
-    :param boundary: Each way it can go, and the stack it stands on.
+    :param boundary: How each way it can go begins, and the stack it stands on.
     :param others: Where each reading of another way ended its frames.
-    :param drive: Where the longest reading of a way ends (:func:`longest`).
+    :param drive: Where the last way's longest reading ends (:func:`longest`).
     """
-    roots, stack = boundary
-    sides = [build() for build in roots]
-    last = sides[-1]
-    if any(side[1] >= last[1] for side in sides[:-1]):
+    starts, stack = boundary
+    at, step = starts[-1]
+    if any(start[0] >= at for start in starts[:-1]):
         return None
-    found = drive(roots[-1])
+    found = drive()
     if found is None:
         return None
     ends, witness = found
-    item = last[7][0] if last[7] else stack[-1].i
+    item = step[0] if step else stack[-1].i
     endings = Endings.read(text, stack, item, ends)
     if not all(endings.outlast(other) for other in others):
         return None
     answers = endings.proved(witness.choices)
-    return Witnessed(len(roots) - 1, answers, not witness.audited)
+    return Witnessed(len(starts) - 1, answers, not witness.audited)
 
 
 def longest(
@@ -109,8 +136,6 @@ def longest(
             return None
         finally:
             scope.witness = None
-        if witness.strayed:
-            return None
         if side is not None:
             return (side[5], witness) if min(side[5]) >= 0 else None
         forced = witness.taken_back()

@@ -475,10 +475,13 @@ class Deferring[Carry](Resuming[Carry]):
         side revives on its latest stop before the arms are ranked; the kept
         arm's holder is noted for the park prune."""
         parks, owned = self._deferral.parks, self._deferral.owned
-        owned.arm_parks = {
-            id(values): [p for p in parks if self._owned_by(p, values)]
-            for _end, values in (won, *rivals)
-        }
+        held, owned.arm_parks = (
+            owned.arm_parks,
+            {
+                id(values): [p for p in parks if self._owned_by(p, values)]
+                for _end, values in (won, *rivals)
+            },
+        )
         try:
             kept = super()._kept_arm(won, rivals, out)
         except Split:  # one child per arm, seeded with its arm's parks
@@ -487,7 +490,7 @@ class Deferring[Carry](Resuming[Carry]):
             }
             raise
         finally:
-            owned.arm_parks = None
+            owned.arm_parks = held
         owned.kept = kept[1]
         return kept
 
@@ -523,9 +526,9 @@ class Deferring[Carry](Resuming[Carry]):
     def _advance(self, side: Side, limit: int) -> Side | None:
         """The side's lane is the parks list while it drives, and the reading
         of the step the side belongs to (:attr:`SetState.readings`) is the one
-        the parks made inside name. The lane follows the result; where the
-        side dies or splits it goes to the reading's lineage, revived from
-        after the step (:meth:`_driven`)."""
+        the parks made inside name. The lane follows the result; of a side that
+        dies or splits it goes to the reading's lineage (:meth:`_driven`). A
+        witness files none: its stops would stand as untried."""
         lanes, state = self._deferral.lanes, self._deferral.set
         entry = lanes.pop(id(side), None) if lanes else None
         lane = entry[1] if entry is not None and entry[0] is side else []
@@ -548,7 +551,7 @@ class Deferring[Carry](Resuming[Carry]):
         if result is not None:
             if revived and id(side) in revived:
                 revived[id(result)] = result
-            if lane:
+            if lane and self._caches.scope.witness is None:
                 lanes[id(result)] = (result, lane)
         elif lane and reading is not None:
             self._lineage(reading, lane)

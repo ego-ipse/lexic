@@ -35,8 +35,8 @@ def _recorded(monkeypatch: pytest.MonkeyPatch) -> list[Witnessed | None]:
     found: list[Witnessed | None] = []
     witnessed = vars(liveset.LiveSet)["_witnessed"]
 
-    def recorded(self, roots, stack, others):
-        got = witnessed(self, roots, stack, others)
+    def recorded(self, last, stack, others):
+        got = witnessed(self, last, stack, others)
         found.append(got and got._replace(answers=list(got.answers)))
         return got
 
@@ -61,6 +61,51 @@ def test_a_set_within_its_bounds_asks_for_none(monkeypatch: pytest.MonkeyPatch) 
     found = _recorded(monkeypatch)
     _parse(vyx_view("plain", "witness-unit"), "!P r:@a L2< k=v >")
     assert not found
+
+
+def _asked(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Where each witness is asked for, as sets ask."""
+    asks: list[int] = []
+    outlasting = vars(liveset.LiveSet)["_outlasting"]
+
+    def noted(self, last, readings):
+        asks.append(self.pos)
+        return outlasting(self, last, readings)
+
+    monkeypatch.setattr(liveset.LiveSet, "_outlasting", noted)
+    return asks
+
+
+def test_a_growing_set_asks_before_its_bound(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Seven lines leave a set within its bound, which it reaches no more once
+    the witness answers from a few readings on."""
+    compiled = vyx_view("plain", "witness")
+    text = "!P r:@a L2< " + "\\n".join(["a: b=c"] * 7) + " >"
+    asks = _asked(monkeypatch)
+    early = _parse(compiled, text)
+    assert len(asks) == 1
+    monkeypatch.setattr(liveset, "WITNESS_FROM", liveset.SET_MAX + 1)
+    asks.clear()
+    assert _parse(compiled, text) == early
+    assert not asks
+
+
+def test_witnesses_that_fail_early_stop_being_asked_for(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every line's set would ask, and each failure drives to the end of the
+    text. Twice the lines are the same few, and the sets settle by themselves."""
+    compiled = vyx_view("plain", "witness")
+    texts = ["!P r:@a L2< " + "\\n".join(["- b="] * n) + " >" for n in (24, 48)]
+    found = [_parse(compiled, text) for text in texts]
+    monkeypatch.setattr(liveset, "witnessed", lambda *_asked_for: None)
+    asks = _asked(monkeypatch)
+    counts = []
+    for text, model in zip(texts, found):
+        asks.clear()
+        assert _parse(compiled, text) == model
+        counts.append(len(asks))
+    assert counts[0] == counts[1] <= liveset.WITNESS_TEXTS + 1
 
 
 def test_a_way_is_driven_at_most_twice(monkeypatch: pytest.MonkeyPatch) -> None:

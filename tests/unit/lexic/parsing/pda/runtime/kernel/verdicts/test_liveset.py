@@ -399,6 +399,7 @@ def test_a_set_that_ranks_runs_once(
         return settle(self, *args)
 
     monkeypatch.setattr(LiveSet, "_settled", counting_settle)
+    monkeypatch.setattr(liveset, "WITNESS_FROM", liveset.SET_MAX + 1)
     compiled = (
         _vyx().compiled if source is None else parity_helpers.built(source, key)[0]
     )
