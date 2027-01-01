@@ -8,9 +8,9 @@ permissions:
 
 jobs:
   sample:
-    name: Verdicts or the rest, ${{ matrix.seat }}
+    name: Where outside the verdicts, ${{ matrix.seat }}
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 150
     env:
       PYTHON_GIL: "0"
     strategy:
@@ -25,14 +25,15 @@ jobs:
         with:
           python-version: "3.14t"
       - run: uv sync --locked --group dev
-      - name: Time the three trees in turn
+      - name: Time the five trees in turn
         run: |
           set -euo pipefail
           mkdir -p sampler/ds
-          for t in 800fc6d9 7f3afb8b 05a3fc3c; do
+          for t in 800fc6d9 larger f863c367 ccc8f8a0 7f3afb8b; do
             mkdir -p "sampler/bt/$t"
-            git archive "$t" | tar -x -C "sampler/bt/$t"
+            git archive "${t/larger/800fc6d9}" | tar -x -C "sampler/bt/$t"
           done
+          uv run python sampler/larger.py sampler/bt/larger
           uv run python -I -c "import sys; print(sys.version, sys._is_gil_enabled())"
           uv run python sampler/vsr.py run ${{ matrix.seat }} | tee sampler/read.txt
       - uses: actions/upload-artifact@v7.0.1
