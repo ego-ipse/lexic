@@ -971,7 +971,9 @@ stood. Three rules settle the set:
   (`bbb;ab` under `p ::= x y | x`, `x ::= [b;]+ | "c" "c"`). A split whose frames both readings
   rolled back (equal completions below, unreadable on both from one depth up)
   decided nothing, and the next split they part at is ranked, if it is the same
-  split on both (one position, one control state). A tie forks by name;
+  split on both (one position, one control state). A tie forks by name,
+  unless a third reading that meets both is ranked above them, in whichever
+  order the three come;
 - **the boundary is decided** once every survivor descends from one way.
 
 Readings step in sync: those furthest behind go to where the next one stands,
@@ -991,6 +993,19 @@ ahead: the readings a round drives on split into pairs of their own further
 ahead, and one round left longer runs of such lines past the bound. Driven on
 every step instead, the readings ahead skip meetings with those arriving from
 behind and the set grows elsewhere, so it is the bound's last resort.
+
+Within a round, what stands at a place is merged before it is driven on. Merged
+only at the round's end, the readings each place sent on were driven from every
+place after it without having met, and doubled there: `q* r*` with `q ::= r s |
+s` over repeated `a` took 298 drives at 8 repetitions and 14,784 at 16, and now
+takes 33 and 35. Two that tie at a place both stay for that step, since one
+ranked above both may still arrive. And where a witness has settled the
+boundary, the set is relieved only for what it can hand on beyond the
+witness's own choices, and given up once more than `SET_MAX` stay at one place
+after merging (`s? q+ r*` with `q ::= s+ | s+` over repeated `b` grew with the
+cube of the text). The count is one place's, never the round's: a round passes
+more places the longer the text, so a bound on its growth took right answers
+from texts of five repeated units that four still had.
 
 **A set past its bounds asks for a witness** (`verdicts/witness/witness.py`). Many equal
 vyx lines give every line's value an end at every later separator, so the

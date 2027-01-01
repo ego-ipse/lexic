@@ -52,7 +52,6 @@ from lexic.parsing.pda.runtime.build import Frame
 from lexic.parsing.pda.runtime.kernel.verdicts.readings import (
     Level,
     Meeting,
-    Near,
     Split,
     Strand,
     agree,
@@ -186,7 +185,7 @@ class LiveSet[Carry](Sides[Carry]):
                     return found.way
                 if not past:
                     continue
-                readings = self._relieved(readings)
+                readings = self._relieved(readings, found is not None)
                 if len(readings) > SET_MAX and len(_ways(readings)) > 1:
                     raise _past(self.pos, f"{len(readings)} readings exceed {SET_MAX}")
             raise _past(self.pos, f"undecided after {SET_STEPS} steps")
@@ -290,16 +289,28 @@ class LiveSet[Carry](Sides[Carry]):
         key = (*control_signature(self.stack, self.pos), ways)
         return witness.choose(key, depth, under)
 
-    def _relieved(self, readings: list[Strand[Carry]]) -> list[Strand[Carry]]:
+    def _relieved(
+        self, readings: list[Strand[Carry]], proved: bool
+    ) -> list[Strand[Carry]]:
         """A set past its bound, before it forks: the readings that stand
         together ahead without meeting, each place's driven one character on,
         where they can meet, and merged — round after round while the set is
         past its bound, holds two ways and has a crowded place ahead. The step
         keeps them waiting for the readings behind, and a run of island ends
         grows the set by two a place: a round's readings, driven on, split
-        into pairs of their own further ahead. Merged once more on the way out,
-        so the meetings the step just made are merged before the bound is read,
-        a round or none."""
+        into pairs of their own further ahead. What reached a place from the
+        ones before it is merged before it is driven on, or a round would
+        double the readings at every place. Merged once more on the way out, so
+        the meetings the step just made are merged before the bound is read, a
+        round or none.
+
+        :param proved: Whether a witness has settled the boundary already, so
+            that the set is driven on only for what it can hand on: it is given
+            up once more than :data:`SET_MAX` stay at one place after they
+            were merged, since a set no larger than that is what it is for.
+            How many a round holds over all its places says nothing: that
+            grows with the text.
+        """
         for _round in range(SET_STEPS):
             if len(readings) <= SET_MAX or len(_ways(readings)) <= 1:
                 break
@@ -308,8 +319,13 @@ class LiveSet[Carry](Sides[Carry]):
             if not crowded:
                 break
             for place in crowded:
+                here = [one for one in readings if one.side[1] == place]
+                there = [one for one in readings if one.side[1] != place]
+                here = self._merged(here, ties=True)
+                if proved and len(here) > SET_MAX:
+                    return there + here
                 readings = self._driven(
-                    readings, lambda at, at_=place: at == at_, place + 1
+                    there + here, lambda at, at_=place: at == at_, place + 1
                 )
             readings = self._merged(readings)
         return self._merged(readings)
@@ -355,29 +371,52 @@ class LiveSet[Carry](Sides[Carry]):
                 ]
         return [reading for result in results for reading in result]
 
-    def _merged(self, readings: list[Strand[Carry]]) -> list[Strand[Carry]]:
+    def _merged(
+        self, readings: list[Strand[Carry]], ties: bool = False
+    ) -> list[Strand[Carry]]:
         """``readings`` with every two that meet merged into one. A cheap key
         goes first — where it stands, the sub-runs it still has to settle, its
         depth and top frame — and only readings sharing it pay the full
-        control state (:func:`meeting`)."""
+        control state (:func:`meeting`).
+
+        :param ties: Whether two that no rank separates both stay, for a third
+            that is ranked above them.
+        :raises ProbeFork: On such a tie, without ``ties``.
+        """
         if len({reading.side[1] for reading in readings}) == len(readings):
             return readings  # no two stand together
-        cheap: dict[Near, int] = {}
-        for reading in readings:
-            place = near(reading.side)
-            cheap[place] = cheap.get(place, 0) + 1
+        places = [near(reading.side) for reading in readings]
+        if len(set(places)) == len(places):
+            return readings  # no two can meet
         groups: dict[int | Meeting, list[Strand[Carry]]] = {}
         for index, reading in enumerate(readings):
-            alone = cheap[near(reading.side)] == 1
+            alone = places.count(places[index]) == 1
             key = index if alone else meeting(reading.side)
             groups.setdefault(key, []).append(reading)
         out: list[Strand[Carry]] = []
         for group in groups.values():
-            kept = group[0]
-            for other in group[1:]:
-                kept = self._met(kept, other)
-            out.append(kept)
+            out += self._unbeaten(group, ties) if len(group) > 1 else group
         return out
+
+    def _unbeaten(self, group: list[Strand[Carry]], ties: bool) -> list[Strand[Carry]]:
+        """What is left of readings that all met: one, or those that no rank
+        separates from each other. One that is ranked above every other is left
+        alone, whichever of them comes first; where the ranks go in a circle,
+        what is left depends on the order."""
+        kept = group[:1]
+        tie: ProbeFork | None = None
+        for one in group[1:]:
+            level: list[Strand[Carry]] = []
+            for held in kept:
+                try:
+                    one = self._met(held, one)
+                except ProbeFork as fork:
+                    tie = fork.with_traceback(None)
+                    level.append(held)
+            kept = [*level, one]
+        if tie is not None and len(kept) > 1 and not ties:
+            raise tie
+        return kept
 
     def _met(self, one: Strand[Carry], other: Strand[Carry]) -> Strand[Carry]:
         """Two readings that met, as one: equal values keep the later way (the

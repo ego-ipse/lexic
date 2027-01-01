@@ -325,21 +325,22 @@ def split_children[Carry](
     """The readings a split replaces ``reading`` with: each level it came
     through freezing what completed before the split, and a level of its own."""
     ledger, copies = reading.side[5], reading.side[6]
-    levels = tuple(
-        level._replace(
-            done={
-                **level.done,
-                **{
-                    depth: (ledger[depth], copies[depth])
-                    for depth in range(len(level.stack))
-                    if depth not in level.done and ledger[depth] != PENDING
-                },
-            }
-        )
-        for level in reading.levels
-    )
-    levels += (Level(split.stack, split.pos, {}, split.key),)
+    levels = [_frozen(level, ledger, copies) for level in reading.levels]
+    through = (*levels, Level(split.stack, split.pos, {}, split.key))
     return [
-        Strand(child, reading.path + (index,), reading.forks + (child[7],), levels)
+        Strand(child, reading.path + (index,), reading.forks + (child[7],), through)
         for index, child in enumerate(split.children)
     ]
+
+
+def _frozen[Carry](
+    level: Level[Carry], ledger: list[int], copies: list[Frame[Carry]]
+) -> Level[Carry]:
+    """``level`` with its frames that completed since, as the reading holds them."""
+    done = level.done
+    new = {
+        depth: (ledger[depth], copies[depth])
+        for depth in range(len(level.stack))
+        if depth not in done and ledger[depth] != PENDING
+    }
+    return level._replace(done=done | new) if new else level

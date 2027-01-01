@@ -10,6 +10,7 @@ documents, against the gated engine.
 from __future__ import annotations
 
 from collections.abc import Callable, Hashable
+from itertools import permutations
 
 import pytest
 
@@ -441,6 +442,42 @@ def test_a_tie_the_decider_does_not_separate_forks_by_name(monkeypatch) -> None:
     _ranking(monkeypatch, FORKED)
     with pytest.raises(ProbeFork, match="does not separate"):
         _met(live_kernel(), _done((0,), ["x", "y"]), _done((1,), ["xy"]))
+
+
+def _beats(monkeypatch, above: dict[tuple[int, int], int]) -> None:
+    """``_met`` read off ``above``: the way kept of two, or a tie."""
+
+    def met(_self, one, other):
+        pair = (min(one.path[0], other.path[0]), max(one.path[0], other.path[0]))
+        if pair not in above:
+            raise ProbeFork("a tie", 0)
+        return one if above[pair] == one.path[0] else other
+
+    monkeypatch.setattr(LiveSet, "_met", met)
+
+
+@pytest.mark.parametrize("order", list(permutations(range(3))))
+def test_one_ranked_above_two_tied_readings_is_kept_in_any_order(
+    monkeypatch, order: tuple[int, ...]
+) -> None:
+    """Ways 0 and 1 tie, and way 2 is ranked above both: the tie decides
+    nothing, whether the two meet before the third comes or after."""
+    _beats(monkeypatch, {(0, 2): 2, (1, 2): 2})
+    readings = [_done((way,), ["x"]) for way in order]
+    kept = vars(LiveSet)["_merged"](live_kernel(), readings)
+    assert [one.path for one in kept] == [(2,)]
+
+
+def test_two_tied_readings_stay_only_where_a_third_may_come(monkeypatch) -> None:
+    """Left at the end, a tie forks; where the set is merged only to be driven
+    on, both stay, and one ranked below either of them goes."""
+    _beats(monkeypatch, {(0, 2): 0, (1, 2): 1})
+    readings = [_done((way,), ["x"]) for way in (0, 1, 2)]
+    merged = vars(LiveSet)["_merged"]
+    with pytest.raises(ProbeFork, match="a tie"):
+        merged(live_kernel(), readings)
+    kept = merged(live_kernel(), readings, ties=True)
+    assert sorted(one.path for one in kept) == [(0,), (1,)]
 
 
 _ROLLED = Level([TOP], 0, {0: (UNSEEN, TOP)})

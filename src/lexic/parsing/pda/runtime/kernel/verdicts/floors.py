@@ -152,6 +152,9 @@ class Floors[Carry]:
 
         :raises PdaFail: The drive dies.
         """
+        if ledger is not None and not floors and not live:
+            self._drive_copies(ledger, limit, base)
+            return
         failed: Exception | None = None
         depth = next_stop(floors, ledger, pending(ledger) if ledger else 0)
         while True:
@@ -178,6 +181,22 @@ class Floors[Carry]:
                 if not floors:
                     raise
                 failed = failure.with_traceback(None)
+
+    def _drive_copies(self, ledger: list[int], limit: int, base: int) -> None:
+        """:meth:`_drive_floors` for a side inside no sub-run: one copied frame
+        after the other, the deepest still pending first, and nothing to settle.
+        A sub-run begun on the way ends there: it suspends only for a drive at
+        its own probing level (:meth:`_catch`), and a side's is its own.
+
+        :raises PdaFail: The drive dies.
+        """
+        depth = pending(ledger) - 1
+        while True:
+            self._drive(max(depth, base), limit)
+            if depth < 0 or len(self.stack) > depth:
+                return  # past the last copy, or paused at the limit
+            ledger[depth] = self.pos
+            depth -= 1
 
     def _catch(self, floor: int) -> None:
         """Drive the sub-run rooted at ``floor`` to its outcome, settling each

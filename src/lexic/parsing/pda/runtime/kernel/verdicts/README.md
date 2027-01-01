@@ -20,7 +20,7 @@ attempt's arms that end apart, are settled the same way, one way per end.
 `LiveSet` carries a boundary's ways forward as a flat set of readings: a
 reading that dies is pruned, one that meets a boundary splits, and two that
 meet merge — equal values keep the take, different ones are ranked at the
-split where they parted, a tie forks. Readings step in sync, the one ahead
+split where they parted, a tie that no third reading beats forks. Readings step in sync, the one ahead
 first at a loop boundary, and the set is bounded; past a bound it forks by
 name.
 

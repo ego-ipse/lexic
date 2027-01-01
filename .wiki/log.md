@@ -1,5 +1,11 @@
 # Log
 
+## A crowded place is merged before it is driven on (2027-01-01)
+
+`decisions.md`'s live-set entry: a round of relief no longer doubles the
+readings at every place, a tie that a third reading beats decides nothing, and
+a set whose boundary a witness has settled is not driven on while it grows.
+
 ## A set asks for its witness early (2027-01-01)
 
 `decisions.md`'s live-set entry: from four readings on, while the early ones
