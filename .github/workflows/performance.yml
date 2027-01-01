@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   sample:
-    name: Sampled vyx document, ${{ matrix.seat }}
+    name: Verdicts or the rest, ${{ matrix.seat }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -25,20 +25,20 @@ jobs:
         with:
           python-version: "3.14t"
       - run: uv sync --locked --group dev
-      - name: Sample both trees in turn
+      - name: Time the three trees in turn
         run: |
           set -euo pipefail
           mkdir -p sampler/ds
-          for t in 800fc6d9 7f3afb8b; do
+          for t in 800fc6d9 7f3afb8b 05a3fc3c; do
             mkdir -p "sampler/bt/$t"
             git archive "$t" | tar -x -C "sampler/bt/$t"
           done
           uv run python -I -c "import sys; print(sys.version, sys._is_gil_enabled())"
-          uv run python sampler/dsr.py run ${{ matrix.seat }} | tee sampler/read.txt
+          uv run python sampler/vsr.py run ${{ matrix.seat }} | tee sampler/read.txt
       - uses: actions/upload-artifact@v7.0.1
         if: always()
         with:
-          name: sample-${{ matrix.seat }}
+          name: split-${{ matrix.seat }}
           path: |
             sampler/read.txt
             sampler/ds
