@@ -189,11 +189,14 @@ class Choice(NamedTuple):
     :ivar way: The way taken, in the decider's order.
     :ivar depth: The least depth from which every frame on the stack ends where
         the choice does; ``-1`` where the choice proves nothing.
+    :ivar under: The item of the frame before :attr:`depth` that pushed the
+        rest; ``-1`` where the choice was made in that frame itself.
     """
 
     key: Boundary
     way: int
     depth: int
+    under: int
 
 
 class Witness:
@@ -223,14 +226,23 @@ class Witness:
         self.choices = []
         self.strayed = False
 
-    def choose(self, key: Boundary, depth: int) -> int:
+    def choose(self, key: Boundary, depth: int, under: int) -> int:
         """The way taken at the boundary ``key``: the forced one, else the last.
-        Any other leaves out what the last ran since the boundary's place."""
+
+        A forced one was taken back from the last, of which one reading died.
+        Another may live, by a choice made inside it at this same boundary or
+        by an end no boundary asked about: none of them proves anything.
+        """
         at = len(self.choices)
         way = self.forced[at] if at < len(self.forced) else key[-1] - 1
         if way != key[-1] - 1:
             self.missed(key[1], key[0])
-        self.choices.append(Choice(key, way, depth))
+            self.choices = [
+                one._replace(depth=-1) if one.key[:-1] == key[:-1] else one
+                for one in self.choices
+            ]
+            depth = -1
+        self.choices.append(Choice(key, way, depth, under))
         return way
 
     def missed(self, depth: int, pos: int) -> None:

@@ -1,5 +1,10 @@
 # Log
 
+## What a witness's choice proves (2027-01-01)
+
+`decisions.md`'s live-set entry: a choice is ranked by the item it was made
+under, and one taken back proves nothing, nor does what was chosen inside it.
+
 ## A witness proves choices in a loop of uneven iterations (2027-01-01)
 
 `decisions.md`'s live-set entry: an iteration needs one place to end, not one

@@ -406,14 +406,14 @@ def _choice(pos: int, height: int, ways: int) -> Boundary:
 def test_a_witness_takes_the_most_until_a_way_is_forced() -> None:
     """The forced ways come first; the last way of every boundary after them."""
     witness = Witness([0], 0)
-    assert [witness.choose(_choice(at, 1, 3), 1) for at in (0, 4)] == [0, 2]
+    assert [witness.choose(_choice(at, 1, 3), 1, -1) for at in (0, 4)] == [0, 2]
 
 
 def test_a_witness_takes_its_last_choice_back() -> None:
     """The last one with an earlier way; the ones after it are open again."""
     witness = Witness([], 0)
     for at, ways in enumerate((2, 3, 1)):
-        witness.choose(_choice(at, 1, ways), 1)
+        witness.choose(_choice(at, 1, ways), 1, -1)
     assert witness.taken_back() == [1, 1]
     assert not Witness([], 0).taken_back()
 
@@ -422,14 +422,22 @@ def test_what_a_failed_run_chose_proves_nothing() -> None:
     """Only the choices made above its root since it began."""
     witness = Witness([], 0)
     for at, height in ((1, 3), (4, 2), (4, 3)):
-        witness.choose(_choice(at, height, 2), height)
+        witness.choose(_choice(at, height, 2), height, -1)
     witness.missed(2, 4)
     assert [choice.depth for choice in witness.choices] == [3, 2, -1]
 
 
-def test_a_way_not_the_last_drops_what_the_last_ran() -> None:
-    """An arm not kept: the choices inside its run are none of the drive's."""
+@pytest.mark.parametrize(
+    ("inside", "depths"),
+    [((4, 3), [-1, -1]), ((4, 2), [-1, -1]), ((4, 1), [1, -1]), ((3, 3), [3, -1])],
+    ids=["in-its-run", "its-ends", "below", "before"],
+)
+def test_a_way_taken_back_proves_nothing_nor_what_was_chosen_inside_it(
+    inside: tuple[int, int], depths: list[int]
+) -> None:
+    """One reading of the last way died; another may live, by a choice inside it
+    or by an end nobody asked about. A choice made elsewhere stays."""
     witness = Witness([1, 0], 0)
-    witness.choose(_choice(4, 3, 2), 3)
-    witness.choose(_choice(4, 2, 2), 2)
-    assert [choice.depth for choice in witness.choices] == [-1, 2]
+    witness.choose(_choice(*inside, 2), inside[1], -1)
+    witness.choose(_choice(4, 2, 2), 2, -1)
+    assert [choice.depth for choice in witness.choices] == depths

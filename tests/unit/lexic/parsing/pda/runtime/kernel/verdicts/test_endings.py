@@ -218,6 +218,22 @@ def test_a_choice_the_next_character_does_not_make_has_no_one_end(
 def test_the_plan_stops_at_the_first_choice_not_proved() -> None:
     """Last first, as a decided set leaves its answers."""
     keys: list[Boundary] = [(at, 2, (), 2) for at in range(4)]
-    choices = [Choice(key, 1, depth) for key, depth in zip(keys, (1, 1, -1, 1))]
+    choices = [Choice(key, 1, depth, -1) for key, depth in zip(keys, (1, 1, -1, 1))]
     endings = Endings.read("ab", [_frame(OPEN), _frame(OPEN)], 0, [2, 2])
     assert endings.proved(choices) == [(keys[1], 1), (keys[0], 1)]
+
+
+@pytest.mark.parametrize(
+    ("under", "after", "proved"),
+    [(0, (), True), (1, (), True), (1, ((OP_CC, ("b", False), 0, -1),), False)],
+    ids=["the-boundary's-item", "a-loop-to-the-end", "a-loop-with-more-to-come"],
+)
+def test_a_choice_is_ranked_by_the_item_it_was_made_under(
+    under: int, after: tuple[Item, ...], proved: bool
+) -> None:
+    """The frame has gone on from an item taken once to a loop, where a longer
+    iteration need not be a longer reach."""
+    key: Boundary = (1, 2, (), 2)
+    stack = [_frame(OPEN, LOOP, *after), _frame(OPEN)]
+    endings = Endings.read("abb", stack, 0, [3, 1])
+    assert bool(endings.proved([Choice(key, 1, 1, under)])) is proved

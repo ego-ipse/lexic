@@ -1010,6 +1010,14 @@ line after it and the cost grows with the text, not with its square.
   resumed in it, or an attempt it began inside failed or settled elsewhere. A
   choice made in an arm or iteration that was not kept proves nothing either,
   since the arm's other ends were never compared.
+- **A choice is ranked where it was made.** A frame the boundary stands in may
+  have gone on to a later item since, so each choice carries the item it was
+  made under. The boundary's own item, often one taken once, would prove a longer
+  iteration of a loop behind it, which need not be the loop's longest reach.
+- **A choice taken back proves nothing, nor does what was chosen inside it.** One
+  reading of the way left died; another may live, by another end of its iteration
+  or arm or by a stop no boundary asked about. With `q? q+` the first `q` over the
+  whole rest dies, a shorter one does not.
 - **Nothing may be missing from the set.** No witness is asked for where a loop's
   stops are held by no owner (`Deferral.unowned`), a parked stop is untried, or
   a rule can match nothing in two ways of which the program runs one

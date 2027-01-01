@@ -76,10 +76,14 @@ class Endings[Carry](NamedTuple):
     def proved(self, choices: list[Choice]) -> list[tuple[Boundary, int]]:
         """The drive's own choices past the boundary as the answers a decided
         set leaves (``RunScope.answers``), last first: up to the first one it
-        does not prove, whose frames another way may end later."""
+        does not prove, whose frames another way may end later. The frame a
+        choice was made under may have gone on since the boundary: its item is
+        the choice's, not the one it stood in there."""
         plan: list[tuple[Boundary, int]] = []
-        for key, way, depth in choices:
-            if depth < 0 or not all(self.last[:depth]) or not self._ranks(depth):
+        for key, way, depth, under in choices:
+            if depth < 0 or not all(self.last[:depth]):
+                break
+            if under >= 0 and not self._reaches(depth - 1, under):
                 break
             plan.append((key, way))
         plan.reverse()
@@ -91,13 +95,15 @@ class Endings[Carry](NamedTuple):
         by its whole reach before any one iteration's."""
         if depth == 0:
             return True
-        outer = self.stack[depth - 1]
-        item = outer.suspended()
-        return (
-            outer.arm.his[item] == 1
-            or self.fixed[depth] >= 0
-            or (self.last[depth - 1] and self._filled(depth - 1, item))
-        )
+        item = self.stack[depth - 1].suspended()
+        return self.fixed[depth] >= 0 or self._reaches(depth - 1, item)
+
+    def _reaches(self, depth: int, item: int) -> bool:
+        """Whether a later end of what ``item`` of frame ``depth`` pushed is a
+        later end of the item: it is taken once, or it ended where its frame
+        did, and no way ends that later."""
+        once = self.stack[depth].arm.his[item] == 1
+        return once or (self.last[depth] and self._filled(depth, item))
 
     def _filled(self, depth: int, item: int) -> bool:
         """Whether ``item`` ended where its frame ``depth`` did: it is the last,

@@ -318,13 +318,13 @@ class LiveSet[Carry](Sides[Carry]):
         witness, side = caches.scope.witness, caches.side
         if witness is None:
             return -1
-        depth = -1
+        depth = under = -1
         if len(caches.audits) != witness.audits:
             witness.audited = True
         elif side is not None and caches.scope.whole():
-            depth = bearing(self.stack, item, side[5])
+            depth, under = bearing(self.stack, item, side[5])
         key = (*control_signature(self.stack, self.pos), ways)
-        return witness.choose(key, depth)
+        return witness.choose(key, depth, under)
 
     def _relieved(self, readings: list[Strand]) -> list[Strand]:
         """A set past its bound, before it forks: the readings that stand

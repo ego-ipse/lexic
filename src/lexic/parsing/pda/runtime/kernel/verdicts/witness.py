@@ -119,14 +119,19 @@ def longest(
     return None
 
 
-def bearing[Carry](stack: list[Frame[Carry]], item: int, ledger: list[int]) -> int:
+def bearing[Carry](
+    stack: list[Frame[Carry]], item: int, ledger: list[int]
+) -> tuple[int, int]:
     """The least depth from which the frames of ``stack`` end where a choice at
-    ``item`` of the top one does, or ``-1`` where the choice proves nothing: in
+    ``item`` of the top one does, and the item they were pushed under
+    (``Choice.under``). The depth is ``-1`` where the choice proves nothing: in
     a frame the witnessed boundary did not stand in (no ``PENDING`` entry of
     ``ledger``), or in a loop whose longest iteration need not be its longest
     reach."""
     depth, arm = carried(stack, item), stack[-1].arm
     if not 0 < depth <= len(ledger) or ledger[depth - 1] != PENDING:
-        return -1
-    open_loop = depth == len(stack) and item != arm.n - 1
-    return -1 if open_loop and not ends_longest(arm, item) else depth
+        return -1, -1
+    if depth < len(stack):
+        return depth, stack[depth - 1].suspended()
+    open_loop = item != arm.n - 1 and not ends_longest(arm, item)
+    return -1 if open_loop else depth, -1

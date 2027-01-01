@@ -6,6 +6,8 @@ for one at its first step too, where a bound would only ask on a longer text.
 
 from __future__ import annotations
 
+from itertools import product as words
+
 import pytest
 
 from lexic.parsing.pda.runtime.kernel.verdicts import liveset
@@ -14,7 +16,8 @@ from tests.integration.lexic.parity.pda_parity_helpers import (
     pda_and_earley,
     vyx_view,
 )
-from tests.parity_helpers import DECLINED, answers
+from tests.parity_helpers import DECLINED, answers, built
+from tools.fuzz_census import gated_answer, predictive_answer
 
 RIGHT = {
     "aaa": "root ::= q? s+ q?\nq ::= r* | r? s+ | r [b;]* | r s\n"
@@ -72,6 +75,36 @@ NOT_ALL_SHOWN = {
 a stop not tried yet, a second empty match, an arm over the same text."""
 
 
+Q_LOOP = 'q ::= "a" r | [b;]* "b" | "b" r\n'
+EVERY_TEXT = {
+    "a-later-loop": (
+        "root ::= s? q+ r*\n" + Q_LOOP + "r ::= [a;]\ns ::= [ab]*\n",
+        510,
+    ),
+    "a-later-loop-from-a-rule": (
+        'root ::= x q? q+ r*\nx ::= s?\nq ::= [b;]* "b" | "b" | "a" r\n'
+        "r ::= [a;]\ns ::= [ab]*\n",
+        312,
+    ),
+    "a-way-taken-back": (
+        'root ::= x q? q+\nx ::= s*\nq ::= [b;]* "b" | ";" r\nr ::= [a;]\ns ::= ";"\n',
+        184,
+    ),
+    "a-way-taken-back-by-arms": (
+        'root ::= x q? q+\nx ::= s?\nq ::= [ab]+ ";" | ";" r | [a;]* "a"\n'
+        "r ::= [a;]+\ns ::= [b;]*\n",
+        182,
+    ),
+    "a-way-that-lives-by-a-stop-not-tried": (
+        "# @lexical s\nroot ::= q? r* q*\n"
+        'q ::= [ab] [a;]+ | ";" | "a" s\nr ::= [a;]\ns ::= [ab]\n',
+        511,
+    ),
+}
+"""Small grammars whose witness handed on a choice it had not proved, and how
+many texts up to six characters the predictive engine has to answer."""
+
+
 def _agrees(grammar: str, text: str) -> bool:
     """Whether the predictive engine gives Earley's answer, or none."""
     predictive, gated = answers(grammar, f"witness-{text}-{len(grammar)}", text)
@@ -102,6 +135,26 @@ def test_a_witness_never_answers_otherwise_than_earley(
     if asked_at_once:
         _asked_at_once(monkeypatch)
     assert _agrees(grammar, text)
+
+
+@pytest.mark.parametrize("asked_at_once", [False, True])
+@pytest.mark.parametrize("name", EVERY_TEXT)
+def test_every_short_text_is_earleys(
+    monkeypatch: pytest.MonkeyPatch, name: str, asked_at_once: bool
+) -> None:
+    """Each text up to six characters: Earley's model, or a decline."""
+    if asked_at_once:
+        _asked_at_once(monkeypatch)
+    source, least = EVERY_TEXT[name]
+    compiled, product = built(source, f"witness-every-{name}")
+    answered = 0
+    for length in range(1, 7):
+        for text in map("".join, words("ab;", repeat=length)):
+            got = predictive_answer(compiled, product, text)
+            if got != DECLINED:
+                assert got == gated_answer(compiled, product, text), text
+                answered += 1
+    assert asked_at_once or answered >= least
 
 
 def _packet(line: str, lines: int) -> str:
