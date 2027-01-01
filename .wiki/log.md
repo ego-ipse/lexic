@@ -12,6 +12,11 @@ the live drive forces a take no stop can answer, as a reading does.
 the end of the text once, and kept if it gets there, outlasts the other readings
 and nothing is missing from the set.
 
+## Two benchmark cases parse messages in turn (2026-12-31)
+
+`decisions.md` gains the entry: `vyx-mixed` and `vyx-long` time lists of short
+packets, chosen by the comparison base alone.
+
 ## Two readings part where their ends differ too (2026-12-31)
 
 `decisions.md`'s live-set entry and `invariants.md`: readings that went one way

@@ -31,6 +31,8 @@ from tools.benchmark.bench import (
     PRODUCT,
     build_contract,
     directive_digest,
+    row_input,
+    rows_of,
 )
 from tools.benchmark.cases.grammars import BENCHES, Bench
 from tools.benchmark.measurement.contract import (
@@ -50,11 +52,12 @@ from tools.benchmark.presentation.artifact import (
 ARTIFACT = Path(__file__).resolve().parent / "competitors_baseline.json"
 """The committed cross-engine numbers — what the README publishes from."""
 
-EXPECTED_GRAMMARS = 27
+EXPECTED_GRAMMARS = 29
 """How many languages the fixture set defines.
 
 Pinned so a case silently dropping out is a failure rather than a smaller
-benchmark. The A/B compares 162 rows; that number is this times the seat count.
+benchmark. The A/B compares 166 rows: six for each of the 27 cases that time one
+document, two for each of the two that parse messages in turn.
 """
 
 
@@ -64,7 +67,7 @@ def row_contract(bench: Bench, row: str) -> RowContract:
     The same constructor a worker writes its own contract with, so the gate
     cannot pass a shape the measurement never produces.
     """
-    document = bench.full if row in MT_ROWS else bench.corpus
+    document = row_input(bench, row)[1]
     return build_contract(bench, row, document, 1, True)
 
 
@@ -103,12 +106,14 @@ def _check_directives(bench: Bench, problems: list[str]) -> None:
 
 def _check_contracts(bench: Bench, problems: list[str]) -> None:
     """Every row's contract is well formed, round-trips, and obeys the scale rule."""
-    for row in sorted(LEXIC_ROWS):
+    for row in sorted(rows_of(bench)):
         contract = row_contract(bench, row)
         label = f"{bench.name}/{row}"
         if contract.document_bytes <= 0:
             problems.append(f"{label}: empty document")
         expected_scale = "full" if row in MT_ROWS else "corpus"
+        if bench.messages is not None:
+            expected_scale = "messages"
         if contract.scale != expected_scale:
             problems.append(
                 f"{label}: scale is {contract.scale!r}, expected {expected_scale!r} "
@@ -162,7 +167,7 @@ def _check_cell(
     bench: Bench, seat: str, record: Provenance, problems: list[str]
 ) -> None:
     """One published cell's three identities against what this tree holds."""
-    document = bench.full if record.scale == "full" else bench.corpus
+    document = row_input(bench, seat, record.scale == "full")[1]
     for field, measured, held in (
         ("grammar_digest", record.grammar_digest, digest(bench.source)),
         ("document_digest", record.document_digest, digest(document)),
@@ -237,7 +242,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Report every structural problem, or say the rows are intact."""
     argparse.ArgumentParser(description=__doc__).parse_args(argv)
     problems = check()
-    rows = len(BENCHES) * len(LEXIC_ROWS)
+    rows = sum(len(rows_of(bench)) for bench in BENCHES)
     if problems:
         print(f"benchmark structure: {len(problems)} problem(s)")
         for problem in problems:

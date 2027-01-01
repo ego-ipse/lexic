@@ -2963,3 +2963,25 @@ completions have no other consumer. Expansion files their families back.
 **The limit:** two unit arms stacked in one column (`root ::= u | x`,
 `u ::= w`) refuse the second step and stay quadratic, correctly.
 
+## Two benchmark cases parse lists of messages, chosen by the base alone (2026-12-31)
+
+**Decision:** a benchmark case may carry `Messages`, and its rows then parse
+every message of a list in turn through `CompiledGrammar.parse`. `vyx-mixed`
+holds unlike packets of 1 to 12 lines, `vyx-long` one line kind over 8 and 32.
+The lists are what the comparison base's predictive engine answers as Earley
+does, one list for the plain grammar and one under `@lexical`.
+
+**Why:** the `vyx` row repeats four line kinds in one packet and hardly ever
+meets an ambiguity. It read 1.4% slower on a branch whose mixed packets took
+half as long again, and nothing in the gate said so.
+
+**Why the base chooses:** a list both revisions must answer leaves out every
+answer the head lost, which is the loss worth seeing. A packet the head declines
+stays in and pays for its Earley run.
+
+**Why two cases:** a declined packet of 32 lines costs hundreds of times what a
+short one does. In one sum it would hide any change to the rest.
+
+**What they do not say:** a gain shows in neither, and half of the packets use
+escaped line ends by choice, so neither is an average over vyx. The how is in
+`tools/benchmark/cases/README.md`.

@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from tools.benchmark import regression
-from tools.benchmark.bench import ENGINE, LEXIC_ROWS, MT_ROWS, PRODUCT
+from tools.benchmark.bench import ENGINE, LEXIC_ROWS, MT_ROWS, PRODUCT, rows_of
 from tools.benchmark.cases.grammars import BENCHES, Bench
 from tools.benchmark.measurement.contract import PROTOCOL, read_contract
 from tools.benchmark.presentation.artifact import REFUSES, UNMEASURED, Artifact
@@ -43,11 +43,13 @@ def test_the_gate_exits_zero_on_an_intact_tree(
     assert "contracts intact" in capsys.readouterr().out
 
 
-def test_the_roster_is_twenty_seven_grammars_and_a_hundred_and_sixty_two_rows() -> None:
-    """The A/B's row count is this product, and a silent drop must fail."""
-    assert len(BENCHES) == regression.EXPECTED_GRAMMARS == 27
+def test_the_roster_is_twenty_nine_cases_and_a_hundred_and_sixty_six_rows() -> None:
+    """The A/B's row count is this sum, and a silent drop must fail."""
+    in_turn = [bench for bench in BENCHES if bench.messages is not None]
+    assert len(BENCHES) == regression.EXPECTED_GRAMMARS == 29
     assert len(LEXIC_ROWS) == 6
-    assert len(BENCHES) * len(LEXIC_ROWS) == 162
+    assert [bench.name for bench in in_turn] == ["vyx-mixed", "vyx-long"]
+    assert sum(len(rows_of(bench)) for bench in BENCHES) == 27 * 6 + 2 * 2 == 166
 
 
 def test_a_missing_grammar_is_a_failure_not_a_smaller_benchmark(
@@ -57,7 +59,7 @@ def test_a_missing_grammar_is_a_failure_not_a_smaller_benchmark(
     monkeypatch.setattr(regression, "BENCHES", BENCHES[:-1])
     problems = regression.check()
 
-    assert any("expected 27 benchmark grammars" in problem for problem in problems)
+    assert any("expected 29 benchmark grammars" in problem for problem in problems)
 
 
 def test_every_lexic_row_is_named_by_both_legend_tables() -> None:
@@ -175,7 +177,7 @@ def test_a_collector_disabled_row_is_refused(
 def test_every_contract_round_trips_through_its_wire_form() -> None:
     """What a worker writes is what the comparator reads back."""
     for bench in BENCHES:
-        for row in sorted(LEXIC_ROWS):
+        for row in sorted(rows_of(bench)):
             contract = regression.row_contract(bench, row)
             assert read_contract(contract.wire()) == contract
 
