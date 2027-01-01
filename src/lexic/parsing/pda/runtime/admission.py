@@ -207,21 +207,30 @@ class Witness:
     :ivar audits: How many audit runs were in flight when it began.
     :ivar audited: Whether it made a choice inside a later one.
     :ivar choices: The choices it made, in order.
+    :ivar forks: How often it chose to go on from a fork of the stack, where a
+        choice stands in a frame the boundary did not; ``-1`` if it may not.
     """
 
-    __slots__ = ("audited", "audits", "choices", "forced")
+    __slots__ = ("audited", "audits", "choices", "forced", "forks")
 
     audited: bool
     audits: int
     choices: list[Choice]
     forced: list[int]
+    forks: int
 
-    def __init__(self, forced: list[int], audits: int) -> None:
+    def __init__(self, forced: list[int], audits: int, forks: int = 0) -> None:
         """A drive that has come to no boundary yet."""
         self.forced = forced
         self.audited = False
         self.audits = audits
         self.choices = []
+        self.forks = forks
+
+    def unbroken(self) -> bool:
+        """Whether each choice so far proves something: what comes after one
+        that does not is handed on by no one."""
+        return all(choice.depth >= 0 for choice in self.choices)
 
     def choose(self, key: Boundary, depth: int, under: int) -> int:
         """The way taken at the boundary ``key``: the forced one, else the last.

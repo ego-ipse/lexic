@@ -1051,6 +1051,34 @@ line after it and the cost grows with the text, not with its square.
   (`PdaTables.empty_twice`). A decline used to hide what was missing; an answer
   would not, and was wrong or accepted an ambiguous text.
 - Only for leftmost-longest, over the whole text.
+- **Proved in frames the boundary did not stand in.** A ledger holds the frames
+  of the stack it was forked from. A choice in a frame that began since proved
+  nothing, so the next `\n` of a vyx packet asked for a witness of its own. The
+  drive goes on from a fork of the stack there, as a reading splits, along the
+  way it chose; the fork's ledger holds every frame, and its leg of the drive is
+  read as the boundary's own is. An attempt that fails in a fork of the stack it
+  began on is no longer told from another reading, so such a drive is made again
+  without forks, as is one whose fork cannot be built, and not counted: a fork must not cost a boundary the witness it
+  has without one. A drive that dies with no fork in an attempt begun since the
+  boundary would die the same way again, and is not repeated. - **One reading from the boundary to the end.** The ends of two legs are put
+  together only if one reading has both: each attempt a leg began in, known by its
+  depth and where it began, still runs at the fork or is settled. One that ended
+  and then tries another arm is another reading, and its drive ends there. Joined
+  by depth alone, the end of the text was credited to an arm that had been
+  dropped, and a text with two meanings was accepted. Where no frame of the fork
+  could carry an attempt's mark, nothing tells, and the drive ends there too.
+- **No fork past an untried stop.** A leg is read from its fork on. Where the drive
+  came through a run's longest end while a shorter one is still held, that proves
+  the leg's choices for the longest end alone; the reading that takes the stop
+  never meets them. Read from the boundary, the stop is one of the ways compared.
+- **A frame nothing can read on in ends last.** Read back from the end of the
+  text, a list item's end is open, since a loop around it could take the rest.
+  Read forward from the choice, what its frames have left cannot take the
+  character standing there, so no way ends it later (`verdicts/witness/reach.py`).
+  By places, not by characters: an escape's second character may be a blank,
+  which no other may. It counts only where a later end ranks higher, and only if
+  the place the drive ended at is among those found. 192 lines of `- k=\na:
+  b=|k|c` ask 15 sets for 195.
 - **When a loop is trusted.** A choice inside a later iteration is proved only if
   taking the most there makes the loop reach furthest. Two facts say so: an
   iteration has one place to end from any one start (the next character selects

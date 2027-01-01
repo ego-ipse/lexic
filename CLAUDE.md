@@ -422,6 +422,7 @@ src/lexic/
             witness/               The witness — a boundary's last way driven to the text's end, and what it proves
               __init__.py          the group's package marker
               endings.py           Endings — where a stack's frames end, and which way of a boundary ends them later
+              reach.py             Reach — whether what a stack has left to read can come past a place in the text
               witness.py           The witness — the one drive a live set settles on, and the choices it hands on
           execution.py             Leaf execution, island delegation, and completion
           kernel.py                The parse entry — the kernel family, picked per program and per text; `pda_model`

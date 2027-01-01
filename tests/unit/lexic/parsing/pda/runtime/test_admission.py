@@ -427,6 +427,17 @@ def test_a_witness_takes_its_last_choice_back() -> None:
     assert not Witness([], 0).taken_back()
 
 
+def test_a_witness_is_unbroken_until_a_choice_proves_nothing() -> None:
+    """What is chosen after that one is handed on by no one."""
+    witness = Witness([], 0)
+    assert witness.unbroken()
+    found = []
+    for at, depth in enumerate((1, -1, 1)):
+        witness.choose(_choice(at, 1, 2), depth, -1)
+        found.append(witness.unbroken())
+    assert found == [True, False, False]
+
+
 def test_what_a_failed_run_chose_proves_nothing() -> None:
     """Only the choices made above its root since it began."""
     witness = Witness([], 0)

@@ -454,7 +454,7 @@ class Verdicts[Carry](LiveSet[Carry]):
             if two.refused:  # a refused end is no child: no value to rank
                 raise two
             picks = self._picks(two)
-            way = self._chosen(i, len(picks))
+            way = self._chosen(i, len(picks), False)
             if way >= 0:  # whether it is taken at all is the loop's next choice
                 return pos + picks[way][0], picks[way][1]
             ends = [

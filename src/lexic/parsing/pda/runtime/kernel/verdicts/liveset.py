@@ -45,10 +45,12 @@ from lexic.parsing.pda.core.errors import ProbeFork
 from lexic.parsing.pda.runtime.admission import (
     NESTING_DEPTH,
     Side,
+    Witness,
     control_signature,
     forks_deep,
 )
 from lexic.parsing.pda.runtime.build import Frame
+from lexic.parsing.pda.runtime.kernel.verdicts.floors import PENDING
 from lexic.parsing.pda.runtime.kernel.verdicts.readings import (
     Level,
     Meeting,
@@ -65,6 +67,7 @@ from lexic.parsing.pda.runtime.kernel.verdicts.readings import (
 )
 from lexic.parsing.pda.runtime.kernel.verdicts.sides import Sides
 from lexic.parsing.pda.runtime.kernel.verdicts.witness.witness import (
+    NO_BEARING,
     WITNESS_FROM,
     WITNESS_TEXTS,
     Last,
@@ -268,26 +271,52 @@ class LiveSet[Carry](Sides[Carry]):
         audits = len(self._caches.audits)
         return witnessed(
             self.text,
-            (last[1], stack),
+            (last[1], stack, self.pos),
             others,
-            lambda: longest(last[0], self._advance, scope, audits),
+            lambda: longest((last[0], stack), self._advance, scope, audits),
         )
 
-    def _chosen(self, item: int, ways: int) -> int:
+    def _chosen(self, item: int, ways: int, forks: bool = True) -> int:
         """The way a witness takes at a boundary of ``item`` of the top frame
-        that can go ``ways`` ways, or ``-1`` where none is being driven and the
-        reading splits. One made for an audit or a cut text proves nothing."""
+        that can go ``ways`` ways, or ``-1`` where the reading splits: none is
+        being driven, or it goes on from that way's side (:func:`longest`),
+        whose ledger holds the frames that began since. One made for an audit
+        or a cut text proves nothing.
+
+        :param forks: Whether it may go on from a fork: not where a split has
+            more sides than these ways.
+        """
         caches = self._caches
         witness, side = caches.scope.witness, caches.side
         if witness is None:
             return -1
-        depth = under = -1
+        bears, forked = NO_BEARING, False
         if len(caches.audits) != witness.audits:
             witness.audited = True
         elif side is not None and caches.scope.whole():
-            depth, under = bearing(self.stack, item, side[5])
+            bears = bearing(self.stack, item, side[5])
+            if bears == NO_BEARING and forks and self._may_fork(witness):
+                bears = bearing(self.stack, item, [PENDING] * len(self.stack))
+                forked = bears != NO_BEARING
         key = (*control_signature(self.stack, self.pos), ways)
-        return witness.choose(key, depth, under)
+        way = witness.choose(key, *bears)
+        if not forked or witness.choices[-1].depth < 0:
+            return way
+        witness.forks += 1
+        return -1
+
+    def _may_fork(self, witness: Witness) -> bool:
+        """Whether ``witness`` may go on from a fork of the stack here. Its leg is
+        read from the fork on, so not past a stop nobody has tried: the reading
+        that takes that stop never comes here. From the boundary on, every way
+        is read, and such a stop is one.
+        """
+        return (
+            witness.forks >= 0
+            and witness.unbroken()
+            and not self._untried()
+            and forks_deep(self.stack) < NESTING_DEPTH
+        )
 
     def _relieved(
         self, readings: list[Strand[Carry]], proved: bool

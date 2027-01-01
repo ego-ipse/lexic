@@ -845,3 +845,23 @@ def test_decoded_ends_inside_a_reading_still_split(monkeypatch, where: str) -> N
     with pytest.raises(Split) as raised:
         _island_ends(kern, two, where)
     assert [child[1] for child in raised.value.children] == [1, 3]
+
+
+@pytest.mark.parametrize(("where", "forks"), [("extent", True), ("iteration", False)])
+def test_a_witness_forks_only_where_the_sides_are_its_ways(
+    monkeypatch, where: str, forks: bool
+) -> None:
+    """An iteration's split has the stop before its ends, so the way chosen
+    among the ends does not number its sides."""
+    kern = _probing_kernel(monkeypatch)
+    asked: list[tuple[int, bool]] = []
+
+    def chosen(_self, _item: int, ways: int, may: bool = True) -> int:
+        asked.append((ways, may))
+        return 1
+
+    monkeypatch.setattr(Verdicts, "_chosen", chosen)
+    tree = ParseTree(IrRuleRef("isle"), IrSeq())
+    ends = ((tree, 1, Completed("a")), (tree, 3, Completed("abc")))
+    _island_ends(kern, IslandEnds("isle", 0, ends), where)
+    assert asked == [(2, forks)]

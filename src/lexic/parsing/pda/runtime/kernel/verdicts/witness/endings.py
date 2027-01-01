@@ -3,12 +3,14 @@
 Leftmost-longest ranks two ways of a boundary at the outermost frame they end
 apart. A finished drive of one way says where that way ends each frame; what
 the grammar still asks after an item, read back from the end of the text, can
-say where every way has to. :class:`Endings` holds the two together, for the
-one drive a live set may settle on (:mod:`.witness`).
+say where every way has to, and what the frames have left to read, read forward
+(:mod:`.reach`), that none goes further. :class:`Endings` holds the two
+together, for the one drive a live set may settle on (:mod:`.witness`).
 """
 
 from __future__ import annotations
 
+from functools import partial
 from typing import NamedTuple, Self
 
 from lexic.parsing.pda.compiler.program.flatten import FlatArm, FlatClone
@@ -16,6 +18,7 @@ from lexic.parsing.pda.compiler.program.opcodes import OP_LIT, OP_LIT1, TERMINAL
 from lexic.parsing.pda.runtime.admission import Boundary, Choice
 from lexic.parsing.pda.runtime.build import Frame
 from lexic.parsing.pda.runtime.kernel.verdicts.floors import PENDING
+from lexic.parsing.pda.runtime.kernel.verdicts.witness.reach import ends_by, iterated
 
 __all__ = ["Endings", "carried", "ends_longest", "item_end"]
 
@@ -26,31 +29,56 @@ class Endings[Carry](NamedTuple):
     :ivar text: The text the drive read.
     :ivar stack: The stack the boundary stands on.
     :ivar item: The top frame's item the boundary is about.
+    :ivar pos: Where the boundary stands.
     :ivar ends: Where the drive ended each frame, by depth.
     :ivar fixed: Where every way has to end each frame, by depth, then the
         item itself; ``-1`` where the text does not say.
-    :ivar last: Whether no way ends the frame later than the drive did.
+    :ivar last: Whether no way ends the frame later than the drive did, by
+        depth, as far in as it was asked (:meth:`_lasts`).
     """
 
     text: str
     stack: list[Frame[Carry]]
     item: int
+    pos: int
     ends: list[int]
     fixed: list[int]
     last: list[bool]
 
     @classmethod
     def read(
-        cls, text: str, stack: list[Frame[Carry]], item: int, ends: list[int]
+        cls, text: str, boundary: tuple[list[Frame[Carry]], int, int], ends: list[int]
     ) -> Self:
-        """The endings of a drive that ended ``stack``'s frames at ``ends``."""
+        """The endings of a drive that ended the frames at ``ends``.
+
+        :param boundary: The stack it stands on, the item it is about, and where.
+        """
+        stack, item, pos = boundary
         fixed = [len(text)]
         fixed += [item_end(text, stack[: depth + 1]) for depth in range(len(stack))]
-        last = [True]
-        for depth in range(1, len(stack)):
-            outer = last[-1] and ends[depth] == ends[depth - 1]
-            last.append(outer or fixed[depth] == ends[depth])
-        return cls(text, stack, item, ends, fixed, last)
+        return cls(text, stack, item, pos, ends, fixed, [True])
+
+    def _lasts(self, depth: int) -> bool:
+        """Whether no way ends frame ``depth`` later than the drive did; the
+        frames outside it are asked first."""
+        while len(self.last) <= depth:
+            self.last.append(self._ends_last(len(self.last)))
+        return self.last[depth]
+
+    def _ends_last(self, depth: int) -> bool:
+        """Whether no way from the boundary on ends frame ``depth`` later: it ended
+        where the one outside it did, at the one place the text leaves it, or
+        where nothing in it can read on. The last says so of this frame alone,
+        so it counts only where a later end of it would rank higher."""
+        end = self.ends[depth]
+        if self.fixed[depth] == end:
+            return True
+        if self.last[depth - 1] and end == self.ends[depth - 1]:
+            return True
+        item = self.stack[depth - 1].suspended()
+        return self._reaches(depth - 1, item) and ends_by(
+            self.text, self.stack[depth:], self.pos, end
+        )
 
     def outlast(self, other: list[int]) -> bool:
         """Whether the drive's way is kept over a reading of another way whose
@@ -64,13 +92,13 @@ class Endings[Carry](NamedTuple):
                 continue
             if theirs != PENDING:
                 return 0 <= theirs < mine and self._ranks(depth)
-            if not (self.last[depth] and self._ranks(depth)):
+            if not (self._ranks(depth) and self._lasts(depth)):
                 return False
         arm = self.stack[-1].arm
         return (
             ends_longest(arm, self.item)
             or self.fixed[-1] >= 0
-            or (self.item == arm.n - 1 and self.last[-1])
+            or (self.item == arm.n - 1 and self._lasts(len(self.stack) - 1))
         )
 
     def proved(self, choices: list[Choice]) -> list[tuple[Boundary, int]]:
@@ -81,7 +109,7 @@ class Endings[Carry](NamedTuple):
         the choice's, not the one it stood in there."""
         plan: list[tuple[Boundary, int]] = []
         for key, way, depth, under in choices:
-            if depth < 0 or not all(self.last[:depth]):
+            if depth < 0 or not all(map(self._lasts, range(depth))):
                 break
             if under >= 0 and not self._reaches(depth - 1, under):
                 break
@@ -103,7 +131,7 @@ class Endings[Carry](NamedTuple):
         later end of the item: it is taken once, or it ended where its frame
         did, and no way ends that later."""
         once = self.stack[depth].arm.his[item] == 1
-        return once or (self.last[depth] and self._filled(depth, item))
+        return once or (self._filled(depth, item) and self._lasts(depth))
 
     def _filled(self, depth: int, item: int) -> bool:
         """Whether ``item`` ended where its frame ``depth`` did: it is the last,
@@ -191,17 +219,7 @@ def _after(text: str, arm: FlatArm, item: int, ends: set[int]) -> set[int] | Non
 def _starts(text: str, arm: FlatArm, j: int, ends: set[int]) -> set[int] | None:
     """Every place item ``j`` of ``arm`` can start from to end in ``ends``, or
     more; ``None`` where it runs a rule this does not read."""
-    low, high = arm.los[j], arm.his[j]
-    out = set(ends) if low == 0 else set()
-    now, count = ends, 0
-    while now and (high < 0 or count < high):
-        before = _once(text, arm, j, now)
-        if before is None:
-            return None
-        now, count = before - out, count + 1
-        if count >= low:
-            out |= now
-    return out
+    return iterated(ends, (arm.los[j], arm.his[j]), partial(_once, text, arm, j))
 
 
 def _once(text: str, arm: FlatArm, j: int, ends: set[int]) -> set[int] | None:

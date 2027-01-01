@@ -1,5 +1,11 @@
 # Log
 
+## A witness hands on what it chose in later frames (2027-01-01)
+
+`decisions.md`'s live-set entry: the drive goes on from a fork where a choice
+stands in a frame that began after the boundary, and a frame ends last where
+nothing it has left can read on.
+
 ## A crowded place is merged before it is driven on (2027-01-01)
 
 `decisions.md`'s live-set entry: a round of relief no longer doubles the
