@@ -147,9 +147,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--only", nargs="*")
     args = parser.parse_args(argv)
 
-    grammars = sorted(
-        grammar for grammar, row in run_roster(args.root) if row == MT_ROW
-    )
+    grammars = sorted({grammar for grammar, _row in run_roster(args.root)})
     if args.only:
         grammars = [name for name in grammars if name in set(args.only)]
     print(

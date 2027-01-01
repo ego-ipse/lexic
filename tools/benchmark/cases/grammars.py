@@ -70,7 +70,6 @@ from tools.benchmark.cases.engine_reach import (
     RELAY_FALLBACK,
     START_FALLBACK,
 )
-from tools.benchmark.cases.messages import Messages
 from tools.benchmark.cases.split_shapes import (
     ANNOUNCED,
     CAPTURED_SPACES,
@@ -81,7 +80,6 @@ from tools.benchmark.cases.split_shapes import (
     TWO_MARK,
     WRAPPED_UNIT,
 )
-from tools.benchmark.cases.vyx.selected import VYX_LONG, VYX_MIXED
 
 _ROOT = Path(__file__).resolve().parents[3]
 _ONLY_BENCHMARK = os.environ.get("LEXIC_BENCHMARK_GRAMMAR")
@@ -111,9 +109,6 @@ class Bench(NamedTuple):
     :ivar lexical: The case's declared `@lexical` rule names — what the variant
         rows compile with, fixed by the case rather than by engine eligibility.
     :ivar non_semantic: The case's declared `@non-semantic` rule names.
-    :ivar messages: What the case's rows parse INSTEAD of :attr:`corpus` and
-        :attr:`full` when it is about many short documents
-        (:mod:`~tools.benchmark.cases.messages`); ``None`` for every other case.
     """
 
     name: str
@@ -127,7 +122,6 @@ class Bench(NamedTuple):
     full: str
     lexical: tuple[str, ...]
     non_semantic: tuple[str, ...]
-    messages: Messages | None = None
 
 
 class Samples(NamedTuple):
@@ -320,37 +314,6 @@ def _vyx_packet(body: str) -> str:
     return f"!I o:wf L{len(body.encode())}<\n{body}>"
 
 
-_VYX_ACCEPTS = (
-    "!I o:inv ^003\n",
-    "!I o:env s:@weather L22< city=Porto temp=22 >\n",
-    _vyx_packet("deps=^ref tags=|a|b|c\n"),
-    _vyx_packet(' ship/addr: st="x" city=Porto\n'),
-    _vyx_packet("debug-field= mean-unrounded= optional=1\n"),
-    _vyx_packet('note="arrow → café §"\n'),
-    "T:w=o:inv s:@buyer r:@supplier\n!I %w n:7\n",
-)
-_VYX_REJECTS = (
-    "",
-    "!Z o:inv\n",
-    "?I\n",
-    _vyx_packet("container: type=list|record mix=error\n"),
-    _vyx_packet("create-or-join: key=& tag-exists=join tag-new=create\n"),
-)
-
-
-def _vyx_messages(name: str, messages: Messages) -> Bench | None:
-    """A case whose rows parse vyx packets one by one, under the vyx case's own
-    declarations. Its two documents are only what the language checks poke."""
-    bench = _bench(
-        name,
-        ground_truth("vyx.gbnf"),
-        Samples(vyx_corpus(1), vyx_corpus(24)),
-        _VYX_ACCEPTS,
-        _VYX_REJECTS,
-    )
-    return None if bench is None else bench._replace(messages=messages)
-
-
 def _self_grammar_source(flavour) -> str:
     """A flavour's own self-grammar, as text in that flavour.
 
@@ -449,16 +412,23 @@ _DEFINED_BENCHES = (
         "vyx",
         ground_truth("vyx.gbnf"),
         Samples(vyx_corpus(24), vyx_corpus(230)),
-        _VYX_ACCEPTS,
-        _VYX_REJECTS,
+        (
+            "!I o:inv ^003\n",
+            "!I o:env s:@weather L22< city=Porto temp=22 >\n",
+            _vyx_packet("deps=^ref tags=|a|b|c\n"),
+            _vyx_packet(' ship/addr: st="x" city=Porto\n'),
+            _vyx_packet("debug-field= mean-unrounded= optional=1\n"),
+            _vyx_packet('note="arrow → café §"\n'),
+            "T:w=o:inv s:@buyer r:@supplier\n!I %w n:7\n",
+        ),
+        (
+            "",
+            "!Z o:inv\n",
+            "?I\n",
+            _vyx_packet("container: type=list|record mix=error\n"),
+            _vyx_packet("create-or-join: key=& tag-exists=join tag-new=create\n"),
+        ),
     ),
-    # The vyx row above repeats four line kinds in one packet and hardly ever
-    # meets an ambiguity. These two parse many packets, chosen by the comparison
-    # base alone (`cases/vyx/select.py`): unlike ones, and ones that repeat a
-    # line. They guard answers and speed the base had. A gain shows in neither,
-    # so neither is an average over vyx.
-    _vyx_messages("vyx-mixed", VYX_MIXED),
-    _vyx_messages("vyx-long", VYX_LONG),
     # A document format, and the widest authored grammar here after the two
     # self-grammars: eight block kinds and six inline kinds, so the row prices
     # a real dispatch fan-out rather than a two-rule toy.

@@ -7,130 +7,38 @@ permissions:
   contents: read
 
 jobs:
-  proof:
-    name: ${{ matrix.grammar }} · ${{ matrix.arm }} against main
+  sample:
+    name: Sampled vyx document, ${{ matrix.seat }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       PYTHON_GIL: "0"
-      LEXIC_REQUIRE_FREE_THREADED: "1"
     strategy:
       fail-fast: false
       matrix:
-        grammar: [vyx-mixed, vyx-long]
-        arm:
-          - 800fc6d9e1ca1c498fb5527c2bb3dfb4778c13c7
-          - c4049d2e44af2a6a0a26d146d1d14f15374c9bac
-          - 7f3afb8bcdb3465e15df12e9024747cf56fb2473
+        seat: [lexic-pda, lexic-lex]
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
-          path: tools-tree
-
       - uses: astral-sh/setup-uv@v10.0.1
         with:
           python-version: "3.14t"
-
-      - name: Install the locked development environment
-        working-directory: tools-tree
-        run: uv sync --locked --group dev
-
-      - name: Lay out main and the arm, both under the new benchmark
-        working-directory: tools-tree
-        shell: bash
+      - run: uv sync --locked --group dev
+      - name: Sample both trees in turn
         run: |
           set -euo pipefail
-          for pair in "base 800fc6d9e1ca1c498fb5527c2bb3dfb4778c13c7" "arm ${{ matrix.arm }}"; do
-            read -r name sha <<<"$pair"
-            mkdir -p "../$name"
-            git archive "$sha" | tar -x -C "../$name"
-            uv run python -m tools.benchmark.measurement.copy "../$name" </dev/null
+          mkdir -p sampler/ds
+          for t in 800fc6d9 7f3afb8b; do
+            mkdir -p "sampler/bt/$t"
+            git archive "$t" | tar -x -C "sampler/bt/$t"
           done
-
-      - name: Compare
-        working-directory: tools-tree
-        run: |
-          uv run python -u -m tools.benchmark.compare \
-            --base-root ../base --head-root ../arm \
-            --only ${{ matrix.grammar }} --json ../ab.json
-
+          uv run python -I -c "import sys; print(sys.version, sys._is_gil_enabled())"
+          uv run python sampler/dsr.py run ${{ matrix.seat }} | tee sampler/read.txt
       - uses: actions/upload-artifact@v7.0.1
         if: always()
         with:
-          name: ab-${{ matrix.grammar }}-${{ matrix.arm }}
-          path: ab.json
-          if-no-files-found: warn
-
-  tests:
-    # Both witnesses run the SAME phases through the SAME script that is used
-    # locally, so a green run here means what a green run on a laptop means.
-    # The two differ in one variable only — the GIL — which is why the weak
-    # witness toggles PYTHON_GIL on the free-threaded build rather than
-    # installing a second interpreter that would differ in other ways too.
-    name: ${{ matrix.witness }}
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - witness: free-threaded
-            gil: "0"
-            require_free_threaded: "1"
-            require_gil: ""
-          - witness: gil-weak-witness
-            gil: "1"
-            require_free_threaded: ""
-            require_gil: "1"
-    # Job level, not step level. A diagnostic that does not run in the same
-    # environment as the thing it diagnoses reports the wrong answer with
-    # total confidence — the first run of this workflow printed
-    # "gil enabled: False" on the GIL leg for exactly that reason.
-    env:
-      PYTHON_GIL: ${{ matrix.gil }}
-      # Each leg asserts its OWN identity. Without the second guard the matrix
-      # can silently collapse into two identical runs, and a weak witness that
-      # is secretly the strong one proves nothing twice.
-      LEXIC_REQUIRE_FREE_THREADED: ${{ matrix.require_free_threaded }}
-      LEXIC_REQUIRE_GIL: ${{ matrix.require_gil }}
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          fetch-depth: 0
-      - name: Put back the workflow this scratch branch replaces
-        run: git checkout 7f3afb8bcdb3465e15df12e9024747cf56fb2473 -- .github/workflows/performance.yml
-      - uses: astral-sh/setup-uv@v10.0.1
-        with:
-          python-version: "3.14t"
-      - run: uv sync --group dev
-
-      - name: Report the runner's parallelism
-        run: |
-          uv run python -c "
-          import os, sys
-          from lexic.parsing.parallel import available_workers
-          print('python        :', sys.version.split()[0])
-          print('gil enabled   :', sys._is_gil_enabled())
-          print('os cpu count  :', os.cpu_count())
-          print('available_workers():', available_workers())
-          "
-
-      - name: Tests — three phases
-        run: |
-          set +e
-          failed=0
-          for phase in A B C; do bash tools/run_tests.sh $phase || failed=1; done
-          exit $failed
-
-  checks:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: astral-sh/setup-uv@v10.0.1
-      - run: uv sync --group dev
-      - name: Every check, past the first that fails
-        run: |
-          set +e
-          failed=0
-          for script in tools/checks/*.sh; do bash "$script" || failed=1; done
-          exit $failed
+          name: sample-${{ matrix.seat }}
+          path: |
+            sampler/read.txt
+            sampler/ds

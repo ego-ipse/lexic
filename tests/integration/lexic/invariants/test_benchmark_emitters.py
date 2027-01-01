@@ -231,11 +231,6 @@ never a shrug.
 """
 
 
-COMPETED = tuple(bench for bench in BENCHES if bench.messages is None)
-"""The cases competitors are measured on. One that parses messages in turn has
-Lexic rows only, over a grammar another case already hands every engine."""
-
-
 _BUILT: dict[str, dict[str, Parse]] = {}
 """Memo for :func:`_built`, keyed by bench NAME.
 
@@ -256,7 +251,7 @@ def _built(bench: Bench) -> dict[str, Parse]:
     return _BUILT[bench.name]
 
 
-@pytest.mark.parametrize("bench", COMPETED, ids=lambda b: b.name)
+@pytest.mark.parametrize("bench", BENCHES, ids=lambda b: b.name)
 def test_every_reported_engine_agrees_with_lexic(bench: Bench) -> None:
     """No row is printed for a grammar we mistranslated, in either direction."""
     for name, parse in _built(bench).items():
@@ -267,7 +262,7 @@ def test_every_reported_engine_agrees_with_lexic(bench: Bench) -> None:
         )
 
 
-@pytest.mark.parametrize("bench", COMPETED, ids=lambda b: b.name)
+@pytest.mark.parametrize("bench", BENCHES, ids=lambda b: b.name)
 def test_the_expected_engines_survive_every_grammar(bench: Bench) -> None:
     """The pinned floor, so an emitter regression cannot hide as a tool limit."""
     missing = EXPECTED[bench.name] - set(_built(bench))
@@ -277,7 +272,7 @@ def test_the_expected_engines_survive_every_grammar(bench: Bench) -> None:
     )
 
 
-@pytest.mark.parametrize("bench", COMPETED, ids=lambda b: b.name)
+@pytest.mark.parametrize("bench", BENCHES, ids=lambda b: b.name)
 def test_lexic_is_not_asked_an_easier_question(bench: Bench) -> None:
     """No bench may carry `@non-semantic`, because lexic would relax it.
 
@@ -316,7 +311,7 @@ def _licensed_runs(bench: Bench) -> set[CharSet]:
     }
 
 
-@pytest.mark.parametrize("bench", COMPETED, ids=lambda b: b.name)
+@pytest.mark.parametrize("bench", BENCHES, ids=lambda b: b.name)
 def test_the_emitted_lexical_layer_is_the_one_lexic_derives(bench: Bench) -> None:
     """Competitors get lexic's run terminals — and never one it declined.
 
@@ -456,7 +451,7 @@ def _lexic_takes(bench: Bench, text: str) -> bool:
     )
 
 
-@pytest.mark.parametrize("bench", COMPETED, ids=lambda b: b.name)
+@pytest.mark.parametrize("bench", BENCHES, ids=lambda b: b.name)
 def test_the_derived_probes_catch_a_widening_no_authored_sentence_can(
     bench: Bench,
 ) -> None:
@@ -495,7 +490,7 @@ def test_the_derived_probes_catch_a_widening_no_authored_sentence_can(
     )
 
 
-@pytest.mark.parametrize("bench", COMPETED, ids=lambda b: b.name)
+@pytest.mark.parametrize("bench", BENCHES, ids=lambda b: b.name)
 def test_the_pyparsing_seat_anchors_inside_its_own_whitespace_window(
     bench: Bench,
 ) -> None:
@@ -559,7 +554,7 @@ def _lexic_passing(bench: Bench, seats: Iterable[str]) -> set[str]:
     return passing
 
 
-@pytest.mark.parametrize("bench", COMPETED, ids=lambda b: b.name)
+@pytest.mark.parametrize("bench", BENCHES, ids=lambda b: b.name)
 def test_no_published_number_comes_from_a_seat_the_gate_now_refuses(
     bench: Bench,
 ) -> None:

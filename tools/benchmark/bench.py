@@ -50,8 +50,7 @@ from lexic.compile import CompiledGrammar, Directives, compile_text
 from lexic.model import GrammarModel
 from lexic.parsing.products import earley_model, model_product
 from tools.benchmark.cases.grammars import Bench
-from tools.benchmark.cases.messages import SEPARATOR, in_turn, joined
-from tools.benchmark.engines.refusals import LEXIC_REFUSALS, refusal, refusals
+from tools.benchmark.engines.refusals import LEXIC_REFUSALS, refusals
 from tools.benchmark.engines.seats import SPECIALISTS, candidates
 from tools.benchmark.measurement.contract import (
     CLOCKS,
@@ -165,22 +164,6 @@ LEXIC_ROWS = frozenset(
     }
 )
 """Every Lexic row, shared by the report and regression guard."""
-
-
-MESSAGE_ROWS = frozenset({"lexic-pda", "lexic-lex"})
-"""The rows of a case that parses messages in turn.
-
-One message is far below the size a split needs, so there is no threaded row.
-The pure Earley row and the competitors are left out: the lists hold what the
-comparison base's predictive engine answered, which is no question to them. And
-`lexic-lex-ns` joins once a case with messages declares `@non-semantic` rules;
-until then it would time `lexic-lex` twice.
-"""
-
-
-def rows_of(bench: Bench) -> frozenset[str]:
-    """The Lexic rows one case is measured on."""
-    return LEXIC_ROWS if bench.messages is None else MESSAGE_ROWS
 
 
 def lexic_rows(
@@ -350,30 +333,6 @@ def directive_digest(bench: Bench, seat: str) -> str:
     return digest("\n".join(lexical) + "\x1f" + "\n".join(non_semantic))
 
 
-def row_input(bench: Bench, row: str, full: bool = False) -> tuple[str, str]:
-    """What one row parses, as ``(scale, text)`` — the ONE place that decides.
-
-    :param bench: The case.
-    :param row: The seat name.
-    :param full: Whether every row was asked onto the full document.
-    :returns: ``messages`` with the joined list, ``full`` or ``corpus``.
-    """
-    if bench.messages is not None:
-        marked = row in LEXICAL_ROWS
-        chosen = bench.messages.marked if marked else bench.messages.plain
-        return "messages", joined(chosen)
-    if full or row in MT_ROWS:
-        return "full", bench.full
-    return "corpus", bench.corpus
-
-
-def _scale(bench: Bench, document: str) -> str:
-    """Which of the case's inputs ``document`` is."""
-    if bench.messages is not None:
-        return "messages"
-    return "full" if document == bench.full else "corpus"
-
-
 def build_contract(
     bench: Bench, row: str, document: str, cores: int, gc_enabled: bool
 ) -> RowContract:
@@ -402,7 +361,7 @@ def build_contract(
         non_semantic,
         digest(document),
         len(document.encode("utf-8")),
-        _scale(bench, document),
+        "full" if document == bench.full else "corpus",
         PRODUCT[row],
         cores,
         gc_enabled,
@@ -421,9 +380,7 @@ class EngineBuild(NamedTuple):
 
 def one_engine(bench: Bench, name: str, cores: int | None, full: bool) -> EngineBuild:
     """Construct and validate exactly one requested benchmark row."""
-    document = row_input(bench, name, full)[1]
-    if bench.messages is not None and name not in rows_of(bench):
-        return EngineBuild(None, document, "this case has no such row", None)
+    document = bench.full if full or name in MT_ROWS else bench.corpus
     artifact = None
     if name in LEXIC_ROWS:
         built, artifacts = lexic_rows(bench, cores, frozenset({name}))
@@ -449,29 +406,12 @@ def one_engine(bench: Bench, name: str, cores: int | None, full: bool) -> Engine
                 f"{type(exc).__name__}: {' '.join(str(exc).split())}",
                 None,
             )
-    if bench.messages is None:
-        exceptions = LEXIC_REFUSALS if name in LEXIC_ROWS else None
-        wrong = unfaithful(parse, bench, document, exceptions, name in SPECIALISTS)
-    else:
-        wrong = _refused_message(parse, bench, document)
-        parse = in_turn(parse)
+    exceptions = LEXIC_REFUSALS if name in LEXIC_ROWS else None
+    wrong = unfaithful(parse, bench, document, exceptions, name in SPECIALISTS)
     if wrong is not None:
         getattr(parse, "close", lambda: None)()
         return EngineBuild(None, document, wrong, None)
     return EngineBuild(parse, document, None, artifact)
-
-
-def _refused_message(parse: Parse, bench: Bench, document: str) -> str | None:
-    """Why a messages row earns no number: ``parse`` disagrees about the language,
-    or refuses a message of its list, which is then named."""
-    wrong = unfaithful(parse, bench, exceptions=LEXIC_REFUSALS)
-    if wrong is not None:
-        return wrong
-    for text in document.split(SEPARATOR):
-        why = refusal(parse, text, LEXIC_REFUSALS)
-        if why is not None:
-            return f"refuses the message {text[:40]!r} — {why}"
-    return None
 
 
 def observe(build: EngineBuild, rounds: int) -> Sampled:
@@ -513,24 +453,15 @@ class Result(NamedTuple):
 def result_identity(build: EngineBuild) -> Result:
     """Parse once, and answer both questions a timing pair must pass.
 
-    A lexic row round-trips its model, or its messages' models one by one; every
-    other product answers for itself through ``repr``. Both digests travel in
-    the observation — a timing pair whose two arms built different things is not
-    a comparison.
+    A lexic row round-trips its model; every other product answers for itself
+    through ``repr``. Both digests travel in the observation — a timing pair
+    whose two arms built different things is not a comparison.
     """
     parse = build.parse
     if parse is None:
         raise ValueError("cannot read a refused benchmark row's result")
     product = parse(build.document)
-    if isinstance(product, GrammarModel):
-        rendered = product.to_text()
-    elif isinstance(product, tuple):
-        rendered = SEPARATOR.join(
-            one.to_text() if isinstance(one, GrammarModel) else repr(one)
-            for one in product
-        )
-    else:
-        rendered = repr(product)
+    rendered = product.to_text() if isinstance(product, GrammarModel) else repr(product)
     return Result(rendered, shape(product))
 
 
