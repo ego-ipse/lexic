@@ -1,5 +1,44 @@
 # Log
 
+## A witness hands on what it chose in later frames (2027-01-01)
+
+`decisions.md`'s live-set entry: the drive goes on from a fork where a choice
+stands in a frame that began after the boundary, and a frame ends last where
+nothing it has left can read on.
+
+## A crowded place is merged before it is driven on (2027-01-01)
+
+`decisions.md`'s live-set entry: a round of relief no longer doubles the
+readings at every place, a tie that a third reading beats decides nothing, and
+a set whose boundary a witness has settled is not driven on while it grows.
+
+## A set asks for its witness early (2027-01-01)
+
+`decisions.md`'s live-set entry: from four readings on, while the early ones
+that failed had less than four texts before them.
+
+## What a witness's choice proves (2027-01-01)
+
+`decisions.md`'s live-set entry: a choice is ranked by the item it was made
+under, and one taken back proves nothing, nor does what was chosen inside it.
+
+## A witness proves choices in a loop of uneven iterations (2027-01-01)
+
+`decisions.md`'s live-set entry: an iteration needs one place to end, not one
+character, a loop may be followed by items the text leaves nothing to take, and
+the live drive forces a take no stop can answer, as a reading does.
+
+## A set past its bounds asks for a witness (2026-12-31)
+
+`decisions.md`'s live-set entry and `invariants.md`: the last way is driven to
+the end of the text once, and kept if it gets there, outlasts the other readings
+and nothing is missing from the set.
+
+## Two benchmark cases parse messages in turn (2026-12-31)
+
+`decisions.md` gains the entry: `vyx-mixed` and `vyx-long` time lists of short
+packets, chosen by the comparison base alone.
+
 ## Two readings part where their ends differ too (2026-12-31)
 
 `decisions.md`'s live-set entry and `invariants.md`: readings that went one way
@@ -3117,3 +3156,13 @@ resumed iteration ends at its stop. The limits are listed there.
 
 `decisions.md`: a set runs once. The run without ledgers and its restart are
 gone, and so is what the restart lost, the parks of an arm choice.
+
+## A program names the loops whose stops nobody holds (2026-12-31)
+
+`decisions.md`'s stop-set entry: `Deferral.unowned`, kept also where a program
+has marked loops and no owner.
+
+## A loop gated at its exits is marked at its loopbacks too (2027-01-01)
+
+`decisions.md`, a stop-set's first condition: the two-deep gate decides exits
+only, so the loop carries a deferred mark for every other stop.

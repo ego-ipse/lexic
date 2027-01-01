@@ -18,6 +18,7 @@ from lexic.parsing.caches import once
 from lexic.parsing.earley.kernel.tables.builder import compile_tables
 from lexic.parsing.earley.kernel.tables.records import ORIGIN_BITS, ParserTables
 from lexic.parsing.executable import private_copy
+from lexic.parsing.pda.analysis.predicates import empty_twice
 from lexic.parsing.pda.compiler.program.flatten import (
     FlatClone,
     PdaProgram,
@@ -63,6 +64,9 @@ class PdaTables(IrLeaf[IrSelf, IrSelf]):
     :ivar origin: For a worker's private copy, the tables it was copied from:
         an island it has not met yet is compiled there and copied here. ``None``
         on the tables a compile built.
+    :ivar empty_twice: Whether a rule the program builds can match nothing in two
+        ways (:func:`~lexic.parsing.pda.analysis.predicates.empty_twice`), of
+        which it runs one: a boundary past it may be ambiguous and not show it.
     """
 
     __slots__ = (
@@ -72,6 +76,7 @@ class PdaTables(IrLeaf[IrSelf, IrSelf]):
         "program",
         "_island_tables",
         "origin",
+        "empty_twice",
     )
 
     start_key: CloneKey | IslandRef
@@ -80,6 +85,7 @@ class PdaTables(IrLeaf[IrSelf, IrSelf]):
     program: PdaProgram
     _island_tables: dict[tuple[str, int], ParserTables]
     origin: PdaTables | None
+    empty_twice: bool
 
     def __init__(
         self,
@@ -99,6 +105,13 @@ class PdaTables(IrLeaf[IrSelf, IrSelf]):
         self.islands = compiler.islands
         self.instance_grammar = instance_grammar
         self.program = flatten_program(compiler.clones, start_key, compiler.folds)
+        built = {
+            key.name for key, spec in compiler.clones.items() if not spec.match_only
+        }
+        rules = compiler.analysis.rules
+        self.empty_twice = any(
+            empty_twice(compiler.analysis, rules[name].body) for name in built
+        )
         self._island_tables = {}
         self.origin = None
 

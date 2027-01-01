@@ -8,11 +8,12 @@ permissions:
 
 jobs:
   sample:
-    name: Where outside the verdicts, ${{ matrix.seat }}
+    name: What outside the verdicts, ${{ matrix.seat }}
     runs-on: ubuntu-latest
-    timeout-minutes: 200
+    timeout-minutes: 300
     env:
       PYTHON_GIL: "0"
+      BASE: "b8c5e1cd405073f481d6df20ccd2b4413b07e5a0"
     strategy:
       fail-fast: false
       matrix:
@@ -25,14 +26,16 @@ jobs:
         with:
           python-version: "3.14t"
       - run: uv sync --locked --group dev
-      - name: Time the five trees in turn
+      - name: Time the seven trees in turn
         run: |
           set -euo pipefail
           mkdir -p sampler/ds
-          for t in f863c367 ac5ca352 ceadc451 78d6efeb ccc8f8a0; do
+          for t in base twin handlers same scope floors all; do
             mkdir -p "sampler/bt/$t"
-            git archive "$t" | tar -x -C "sampler/bt/$t"
+            git archive "$BASE" | tar -x -C "sampler/bt/$t"
           done
+          for t in handlers same scope floors; do uv run python sampler/parts.py "sampler/bt/$t" "$t"; done
+          uv run python sampler/parts.py sampler/bt/all handlers same scope floors
           uv run python -I -c "import sys; print(sys.version, sys._is_gil_enabled())"
           uv run python sampler/vsr.py run ${{ matrix.seat }} | tee sampler/read.txt
       - uses: actions/upload-artifact@v7.0.1

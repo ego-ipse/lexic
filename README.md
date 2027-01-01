@@ -15,7 +15,7 @@ parse one document across many threads on free-threaded Python.
 ![Parallel parsing](https://img.shields.io/badge/parallel_parse-up_to_6.3x_on_16_threads-2a78d6)
 <!-- lexic:end mt-badge -->
 <!-- lexic:begin tests-badge -->
-![Tests](https://img.shields.io/badge/tests-10.7k%2B-brightgreen)
+![Tests](https://img.shields.io/badge/tests-11.0k%2B-brightgreen)
 <!-- lexic:end tests-badge -->
 ![Status](https://img.shields.io/badge/status-pre--1.0-orange)
 ![License: LGPL](https://img.shields.io/badge/license-LGPL-blue)
@@ -104,11 +104,18 @@ Three things the table means, stated plainly:
 - **The engines do not build the same thing.** Lexic returns a typed model
   the source is byte-recoverable from; the others return generic trees.
 
-The benchmark roster is twenty-four grammars. The table above is the
+The benchmark roster is twenty-nine cases. The table above is the
 cross-engine measurement, and it covers the twelve that have been run across
 every engine; the split-shape and engine-reach rows (`split-nullable`,
 `wrapped-unit`, `two-mark`, `reopening`, `island-earley`, `dense-earley` and the
 direct and relayed fallback rows) are not in it yet.
+
+Two cases, `vyx-mixed` and `vyx-long`, are Lexic rows only: a pass parses many
+short vyx packets one after the other, chosen by the comparison base, so that a
+change which loses or slows an answer turns red. A gain shows in neither, so they
+are a guard and not an average over vyx. What the base declines is not in them:
+should `vyx-long` / `lexic-lex` read green, that does not say that every long
+lexical packet is fast.
 
 ## Multithreaded parsing
 

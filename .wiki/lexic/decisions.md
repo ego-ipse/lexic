@@ -971,7 +971,9 @@ stood. Three rules settle the set:
   (`bbb;ab` under `p ::= x y | x`, `x ::= [b;]+ | "c" "c"`). A split whose frames both readings
   rolled back (equal completions below, unreadable on both from one depth up)
   decided nothing, and the next split they part at is ranked, if it is the same
-  split on both (one position, one control state). A tie forks by name;
+  split on both (one position, one control state). A tie forks by name,
+  unless a third reading that meets both is ranked above them, in whichever
+  order the three come;
 - **the boundary is decided** once every survivor descends from one way.
 
 Readings step in sync: those furthest behind go to where the next one stands,
@@ -979,8 +981,8 @@ so readings that can meet do, the smallest way's first, and a step ends once
 one way is left. At a loop boundary the reading ahead leads one step first
 (`LEAD_STEP`), so a take that dies a character later costs the stop nothing.
 The set is bounded — `SET_MAX` readings, `SET_STEPS` steps, `NESTING_DEPTH`
-splits deep — and past any bound it raises a `ProbeFork` that names it. Before
-it forks past `SET_MAX`, the readings that stand together ahead without
+splits deep — and past any bound it asks for a witness (below), and without one
+raises a `ProbeFork` that names it. Before it forks past `SET_MAX`, the readings that stand together ahead without
 meeting are each driven one character on (`_relieved`): two readings at one
 place can differ only in a frame about to close, and the step keeps them
 waiting for the readings behind. A run of vyx lines that each run on through
@@ -991,6 +993,102 @@ ahead: the readings a round drives on split into pairs of their own further
 ahead, and one round left longer runs of such lines past the bound. Driven on
 every step instead, the readings ahead skip meetings with those arriving from
 behind and the set grows elsewhere, so it is the bound's last resort.
+
+Within a round, what stands at a place is merged before it is driven on. Merged
+only at the round's end, the readings each place sent on were driven from every
+place after it without having met, and doubled there: `q* r*` with `q ::= r s |
+s` over repeated `a` took 298 drives at 8 repetitions and 14,784 at 16, and now
+takes 33 and 35. Two that tie at a place both stay for that step, since one
+ranked above both may still arrive. And where a witness has settled the
+boundary, the set is relieved only for what it can hand on beyond the
+witness's own choices, and given up once more than `SET_MAX` stay at one place
+after merging (`s? q+ r*` with `q ::= s+ | s+` over repeated `b` grew with the
+cube of the text). The count is one place's, never the round's: a round passes
+more places the longer the text, so a bound on its growth took right answers
+from texts of five repeated units that four still had.
+
+**A set past its bounds asks for a witness** (`verdicts/witness/witness.py`). Many equal
+vyx lines give every line's value an end at every later separator, so the
+readings never meet, though the longest way is plainly the one kept. What the
+set does not know is whether that way lives. So its last way is driven once to
+the end of the text, taking the most at every boundary instead of splitting, and
+kept if it gets there and outlasts every other reading (`verdicts/witness/endings.py`):
+at the outermost frame where the two end apart it ends later, and an end still
+open counts as equal only where the text leaves that frame one place to end. The
+choices it proves are left as the set's answers, so one witness serves every
+line after it and the cost grows with the text, not with its square.
+
+- **Asked from four readings on** (`WITNESS_FROM`), not first past the bound: a
+  set that grows that far mostly grows on, and short packets never reach the
+  bound though they pay for most of it. On the benchmark's vyx packets that is
+  half the bytecodes of asking at the bound only. An early one that fails is
+  counted by the text before it, and the run asks early only while the failures
+  had less than four texts (`WITNESS_TEXTS`). One that is found is not counted,
+  since it takes the place of the set; counting it made each later set run full
+  and ask at its bound anyway.
+- **A witness leaves nothing behind.** It files no lane, or the stops in it
+  would stand as untried and every later witness of the set be refused. And it
+  ends where a parked stop is resumed: it takes one way at each boundary, so a
+  state that dies under it is not dead for the readings that try them all.
+- **Two drives at most.** If the first dies, its last choice is taken back once,
+  for a run that read its own closer. Three, four and nine drives answered the
+  same texts, over 50,244 random texts and 466 long ones.
+- **A drive that went on as another reading is no witness**: a parked stop was
+  resumed in it, or an attempt it began inside failed or settled elsewhere. A
+  choice made in an arm or iteration that was not kept proves nothing either,
+  since the arm's other ends were never compared.
+- **A choice is ranked where it was made.** A frame the boundary stands in may
+  have gone on to a later item since, so each choice carries the item it was
+  made under. The boundary's own item, often one taken once, would prove a longer
+  iteration of a loop behind it, which need not be the loop's longest reach.
+- **A choice taken back proves nothing, nor does what was chosen inside it.** One
+  reading of the way left died; another may live, by another end of its iteration
+  or arm or by a stop no boundary asked about. With `q? q+` the first `q` over the
+  whole rest dies, a shorter one does not.
+- **Nothing may be missing from the set.** No witness is asked for where a loop's
+  stops are held by no owner (`Deferral.unowned`), a parked stop is untried, or
+  a rule can match nothing in two ways of which the program runs one
+  (`PdaTables.empty_twice`). A decline used to hide what was missing; an answer
+  would not, and was wrong or accepted an ambiguous text.
+- Only for leftmost-longest, over the whole text.
+- **Proved in frames the boundary did not stand in.** A ledger holds the frames
+  of the stack it was forked from. A choice in a frame that began since proved
+  nothing, so the next `\n` of a vyx packet asked for a witness of its own. The
+  drive goes on from a fork of the stack there, as a reading splits, along the
+  way it chose; the fork's ledger holds every frame, and its leg of the drive is
+  read as the boundary's own is. An attempt that fails in a fork of the stack it
+  began on is no longer told from another reading, so such a drive is made again
+  without forks, as is one whose fork cannot be built, and not counted: a fork must not cost a boundary the witness it
+  has without one. A drive that dies with no fork in an attempt begun since the
+  boundary would die the same way again, and is not repeated. - **One reading from the boundary to the end.** The ends of two legs are put
+  together only if one reading has both: each attempt a leg began in, known by its
+  depth and where it began, still runs at the fork or is settled. One that ended
+  and then tries another arm is another reading, and its drive ends there. Joined
+  by depth alone, the end of the text was credited to an arm that had been
+  dropped, and a text with two meanings was accepted. Where no frame of the fork
+  could carry an attempt's mark, nothing tells, and the drive ends there too.
+- **No fork past an untried stop.** A leg is read from its fork on. Where the drive
+  came through a run's longest end while a shorter one is still held, that proves
+  the leg's choices for the longest end alone; the reading that takes the stop
+  never meets them. Read from the boundary, the stop is one of the ways compared.
+- **A frame nothing can read on in ends last.** Read back from the end of the
+  text, a list item's end is open, since a loop around it could take the rest.
+  Read forward from the choice, what its frames have left cannot take the
+  character standing there, so no way ends it later (`verdicts/witness/reach.py`).
+  By places, not by characters: an escape's second character may be a blank,
+  which no other may. It counts only where a later end ranks higher, and only if
+  the place the drive ended at is among those found. 192 lines of `- k=\na:
+  b=|k|c` ask 15 sets for 195.
+- **When a loop is trusted.** A choice inside a later iteration is proved only if
+  taking the most there makes the loop reach furthest. Two facts say so: an
+  iteration has one place to end from any one start (the next character selects
+  an arm of fixed length, as a character or `\` and one more), and the loop
+  ended where its frame did, being the last item or followed only by items the
+  text leaves nothing to take (`("|" item)* "|"?` before a letter). Without them
+  a line of pipes proved nothing and every line asked again.
+- **The live drive forces what a reading forces.** Where no stop can go on, the
+  take is no choice (`stop_side_dead`), in a reading and live alike. A live set
+  asked there was one the plan did not hold, and dropped it.
 
 **What a set pays is what it needs**, measured on vyx (the bench row that asks
 boundaries, three sets a parse), where the first build cost the decision path
@@ -1088,7 +1186,7 @@ each silently disabling the optimisation while every test stayed green:
 everything already in a value container at fork time is identical between them
 by construction. A fork's containers start empty, so what a reading built
 since a split is read down each frame's fork chain to the frame the split was
-taken on (`liveset.built_since`) — O(built-since), not O(built). Comparing the
+taken on (`readings.built_since`) — O(built-since), not O(built). Comparing the
 whole state was 92% of a large parse and the whole of its residual
 superlinearity.
 
@@ -1295,7 +1393,11 @@ hard, so its rule islands and Earley answers:
    because the FOLLOW_k fixpoint treats an empty tail as its bottom rather than
    as "the input may end here": a rule only gets an end window if the input
    can really end after it. A delegate's analysis withholds this grant,
-   because its end is not the document's.
+   because its end is not the document's. The gate answers for its exits alone.
+   At any other character it takes, so where the next round of an enclosing
+   repetition can start there, the loop is marked as in 3: without the mark a
+   program called itself complete while this loop ran past stops
+   (`conflicts.file_exit_gate`).
 2. **It is decided where its run ends** (`gates/sites.run_decides`, below).
 3. **It runs longest.** FIRST of the loop's atom misses the hard continuation,
    so no clone subtracts anything and the loop takes every character it can.
@@ -1320,7 +1422,12 @@ still granted; the flattener marks the frame-level item that OWNS the span —
 the span item whose frame-less descent reaches the loop, or the attempt-gated
 iteration with a leaf payload — and the items a repeated item inside the
 payload would also own are withheld (`program/deferral.py`, `mark_deferred`;
-`PdaProgram.deferral`, `FlatArm.deferred`, `FlatClone.park_root`). The parse
+`PdaProgram.deferral`, `FlatArm.deferred`, `FlatClone.park_root`). A loop
+that something else than an owner runs, somewhere, still runs longest there and
+parks nothing: an item that owns nothing, an attempt's entry that lands on a
+leaf, the mandatory rounds of an attempted loop. The program names it
+(`Deferral.unowned`), also where it has no owner at all, so that whoever
+compares a reading's ends can know that one may be missing. The parse
 entry (`kernel.kernel_for`) finds the candidate window positions once per text
 (`Loopback.positions`); a text with none runs the plain kernel and pays
 nothing. On a text with one the DEFERRING kernel (`runtime/kernel/deferral/`)
@@ -2923,3 +3030,25 @@ completions have no other consumer. Expansion files their families back.
 **The limit:** two unit arms stacked in one column (`root ::= u | x`,
 `u ::= w`) refuse the second step and stay quadratic, correctly.
 
+## Two benchmark cases parse lists of messages, chosen by the base alone (2026-12-31)
+
+**Decision:** a benchmark case may carry `Messages`, and its rows then parse
+every message of a list in turn through `CompiledGrammar.parse`. `vyx-mixed`
+holds unlike packets of 1 to 12 lines, `vyx-long` one line kind over 8 and 32.
+The lists are what the comparison base's predictive engine answers as Earley
+does, one list for the plain grammar and one under `@lexical`.
+
+**Why:** the `vyx` row repeats four line kinds in one packet and hardly ever
+meets an ambiguity. It read 1.4% slower on a branch whose mixed packets took
+half as long again, and nothing in the gate said so.
+
+**Why the base chooses:** a list both revisions must answer leaves out every
+answer the head lost, which is the loss worth seeing. A packet the head declines
+stays in and pays for its Earley run.
+
+**Why two cases:** a declined packet of 32 lines costs hundreds of times what a
+short one does. In one sum it would hide any change to the rest.
+
+**What they do not say:** a gain shows in neither, and half of the packets use
+escaped line ends by choice, so neither is an average over vyx. The how is in
+`tools/benchmark/cases/README.md`.

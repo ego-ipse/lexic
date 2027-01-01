@@ -152,6 +152,9 @@ class Floors[Carry]:
 
         :raises PdaFail: The drive dies.
         """
+        if ledger is not None and not floors and not live:
+            self._drive_copies(ledger, limit, base)
+            return
         failed: Exception | None = None
         depth = next_stop(floors, ledger, pending(ledger) if ledger else 0)
         while True:
@@ -178,6 +181,22 @@ class Floors[Carry]:
                 if not floors:
                     raise
                 failed = failure.with_traceback(None)
+
+    def _drive_copies(self, ledger: list[int], limit: int, base: int) -> None:
+        """:meth:`_drive_floors` for a side inside no sub-run: one copied frame
+        after the other, the deepest still pending first, and nothing to settle.
+        A sub-run begun on the way ends there: it suspends only for a drive at
+        its own probing level (:meth:`_catch`), and a side's is its own.
+
+        :raises PdaFail: The drive dies.
+        """
+        depth = pending(ledger) - 1
+        while True:
+            self._drive(max(depth, base), limit)
+            if depth < 0 or len(self.stack) > depth:
+                return  # past the last copy, or paused at the limit
+            ledger[depth] = self.pos
+            depth -= 1
 
     def _catch(self, floor: int) -> None:
         """Drive the sub-run rooted at ``floor`` to its outcome, settling each
@@ -206,6 +225,22 @@ class Floors[Carry]:
             while floors:
                 self._taken(floors)
 
+    def _missed_run(self, depth: int, pos: int) -> None:
+        """The attempted sub-run rooted at ``depth`` since ``pos`` failed."""
+        witness = self._caches.scope.witness
+        if witness is not None:
+            witness.missed(depth, pos)
+
+    def _strayed(self) -> None:
+        """The drive goes on as another reading than the one it began as: no
+        witness, and ended here, before what dies under the ways it takes is
+        kept as dead for the readings that try them all.
+
+        :raises ProbeFork: Where a witness is being driven.
+        """
+        if self._caches.scope.witness is not None:
+            raise ProbeFork(f"witness at {self.pos}: another reading", self.pos)
+
     def _reached(
         self, depth: int, floors: list[Floor], ledger: list[int] | None, live: bool
     ) -> int:
@@ -219,6 +254,8 @@ class Floors[Carry]:
             settled = self._settle_floor(floor, got)
             if ledger is not None:
                 ledger[depth] = self.pos if settled else UNSEEN
+                if ledger[depth] != got[0]:
+                    self._strayed()
         return next_stop(floors, ledger, depth)
 
     def _settle_failed(
@@ -237,8 +274,11 @@ class Floors[Carry]:
         """
         floor = self._taken(floors) if live else floors.pop()
         depth = floor[0]
+        self._missed_run(depth, floor[1])
         if ledger is not None:
             ledger[depth:] = [UNSEEN] * (len(ledger) - depth)
+            if depth < len(ledger):
+                self._strayed()
         got = self._missed_at(floor, failure, live)
         if self._settle_floor(floor, got) and ledger is not None:
             ledger[depth] = self.pos

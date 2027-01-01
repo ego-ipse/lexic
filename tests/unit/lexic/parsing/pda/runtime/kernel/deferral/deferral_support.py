@@ -34,7 +34,7 @@ from lexic.parsing.pda.runtime.kernel.deferral.parks import (
 )
 from lexic.parsing.pda.runtime.kernel.deferral.resume import RANKED, RUN, Resumed
 from lexic.parsing.pda.runtime.kernel.kernel import PdaKernel
-from lexic.parsing.pda.runtime.kernel.verdicts.liveset import Strand
+from lexic.parsing.pda.runtime.kernel.verdicts.readings import Strand
 from lexic.parsing.product import ProductExecutor
 from lexic.parsing.products import ModelProduct, earley_model, model_product
 from tests.unit.lexic.parsing.pda.runtime.flat_support import flat_clone

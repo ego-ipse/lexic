@@ -10,8 +10,14 @@ analysis (and its dispatch bodies) import them back.
 
 from __future__ import annotations
 
-from lexic.ir import IrLeaf, IrSelf
+from collections.abc import Callable, Mapping, Sequence
+from typing import Protocol
+
+from lexic.ir import IrAtom, IrItem, IrLeaf, IrSelf
 from lexic.parsing.earley.kernel.tables.decider import LEFTMOST_LONGEST
+from lexic.parsing.pda.analysis.gates.greedy import GateGrammar
+from lexic.parsing.pda.analysis.gates.windows import FollowWindows
+from lexic.parsing.pda.analysis.taxonomy import Taxonomy
 from lexic.parsing.pda.core.charsets import CharSet
 
 
@@ -235,3 +241,41 @@ class ConflictCtx(IrLeaf[IrSelf, IrSelf]):
         self.cont = cont
         self.rule = rule
         self.index = index
+
+
+ContinuationAt = Callable[[Sequence[IrItem], int, CharSet], CharSet]
+"""What follows item ``k`` of an arm, the arm's own tail given."""
+
+
+class WindowSource(Protocol):
+    """An analysis' FOLLOW views, as a classifier asks them."""
+
+    @property
+    def audit(self) -> Mapping[str, CharSet]:
+        """Each rule's audit FOLLOW."""
+        raise NotImplementedError
+
+    def windows(self, k: int) -> FollowWindows:
+        """FOLLOW\\ :sub:`k` as window sets."""
+        raise NotImplementedError
+
+
+class Oracle(GateGrammar, Protocol):
+    """What a classifier or a demotion asks of the analysis it files for —
+    :class:`~lexic.parsing.pda.analysis.analysis.GrammarAnalysis` is one, and
+    says what each means.
+    """
+
+    taxonomy: Taxonomy
+    item_nullable: Callable[[IrItem], bool]
+    atom_first: Callable[[IrAtom], CharSet]
+    seq_first: Callable[[Sequence[IrItem]], CharSet]
+    cont_at: ContinuationAt
+    hard_cont_at: ContinuationAt
+    structural_cont_at: ContinuationAt
+    beyond_at: Callable[[Sequence[IrItem], int, Scope], CharSet]
+
+    @property
+    def follows(self) -> WindowSource:
+        """The FOLLOW views."""
+        raise NotImplementedError

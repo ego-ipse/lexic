@@ -16,13 +16,15 @@ import argparse
 import json
 from collections.abc import Sequence
 
-from tools.benchmark.bench import LEXIC_ROWS
+from tools.benchmark.bench import rows_of
 from tools.benchmark.cases.grammars import BENCHES
 
 
 def roster() -> list[list[str]]:
     """Every ``(grammar, row)`` this checkout can measure, sorted."""
-    return sorted([bench.name, row] for bench in BENCHES for row in sorted(LEXIC_ROWS))
+    return sorted(
+        [bench.name, row] for bench in BENCHES for row in sorted(rows_of(bench))
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> None:

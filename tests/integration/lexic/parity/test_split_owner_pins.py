@@ -130,7 +130,8 @@ SPLITS: dict[str, bool] = {
 }
 
 _SITES = (orchestrate, interior, tasks, replicas)
-ROWS = tuple(bench.name for bench in BENCHES)
+# A case that parses a list of messages in turn times no divided document.
+ROWS = tuple(bench.name for bench in BENCHES if bench.messages is None)
 
 
 def bench_named(name: str):

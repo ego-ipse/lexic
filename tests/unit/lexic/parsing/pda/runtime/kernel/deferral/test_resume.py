@@ -41,7 +41,7 @@ from lexic.parsing.pda.runtime.kernel.deferral.resume import (
     ranked_lanes,
 )
 from lexic.parsing.pda.runtime.kernel.verdicts.floors import PENDING, UNSEEN
-from lexic.parsing.pda.runtime.kernel.verdicts.liveset import Level, Strand
+from lexic.parsing.pda.runtime.kernel.verdicts.readings import Level, Strand
 from lexic.parsing.products import model_product
 from tests.integration.lexic.parity.pda_parity_helpers import vyx_view
 from tests.unit.lexic.parsing.pda.runtime.flat_support import flat_arm, flat_clone

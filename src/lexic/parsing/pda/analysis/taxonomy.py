@@ -167,8 +167,8 @@ class LoopMarks(NamedTuple):
         stored set is that check's evidence.
     :ivar run: ``id(item)`` of every loop decided where its run ends
         (:mod:`~lexic.parsing.pda.analysis.gates.ends.sites`) → its run class.
-    :ivar deferred: ``id(item)`` of every unexited stop-set loop that meets a
-        loopback → the :class:`~lexic.parsing.pda.core.loopback.Loopback` its
+    :ivar deferred: ``id(item)`` of every stop-set loop that meets a loopback no exit
+        of its own decides → the :class:`~lexic.parsing.pda.core.loopback.Loopback` its
         stops are deferred to: the loop runs longest where it is matched, and
         the frame-level owner of its span parks the stops inside it.
     """

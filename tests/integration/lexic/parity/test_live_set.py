@@ -13,6 +13,7 @@ from __future__ import annotations
 import pytest
 
 from lexic.parsing.pda.runtime.kernel.verdicts.liveset import LiveSet
+from lexic.parsing.pda.runtime.kernel.verdicts.sides import Sides
 from tests.parity_helpers import DECLINED, answers
 from tests.unit.lexic.parsing.parallel.envelope_fixtures import TWO_MARK_SOURCE
 
@@ -110,3 +111,106 @@ def test_an_exit_decided_two_deep_inside_a_reading_answers_predictively(
     predictive, gated = answers(source, f"two-deep-pairs-{tail}", text)
     assert sets[0], "no boundary asked a set — the witness proves nothing"
     assert predictive == gated != DECLINED
+
+
+WIDE = """root ::= s? q+
+q ::= [ab]+ | [a;]* s
+r ::= "bb" | "b"
+s ::= "a"? [b;]
+"""
+"""A set over repeated ``;aa;`` holds a few readings at each of many places."""
+
+CROWDED = {
+    "b": """# @lexical q
+root ::= s? q+ r*
+q ::= s+ | s+
+r ::= "a"
+s ::= "b"
+""",
+    "a;": """# @lexical q r s
+root ::= q*
+q ::= r [b;]* | [ab;]+
+r ::= [a;]+
+s ::= [ab]+
+""",
+    "a": """# @lexical r s
+root ::= q* r*
+q ::= r s | s
+r ::= [ab]+
+s ::= "b"
+""",
+    ";aa;": WIDE,
+}
+"""By the unit each is repeated with: readings that stand together ahead at
+every place, more at each, where a set that drove each place's on before
+merging them doubled."""
+
+
+@pytest.mark.parametrize("unit", list(CROWDED))
+def test_a_repeated_unit_costs_drives_in_proportion(monkeypatch, unit: str) -> None:
+    """From 8 repetitions to 64 each doubling drives readings at most three
+    times as often, where it was eighteen times and more; whether the
+    predictive route then answers is not asked here."""
+    drives = [0]
+    made: list[int] = []
+    advance = vars(Sides)["_advance"]
+
+    def counted(self, side, limit):
+        drives[0] += 1
+        if drives[0] > 5_000:  # outside the parse's own exceptions
+            pytest.fail(f"{unit!r} explodes: {made} drives, and then past 5,000")
+        return advance(self, side, limit)
+
+    monkeypatch.setattr(Sides, "_advance", counted)
+    for times in (8, 16, 32, 64):
+        drives[0] = 0
+        answers(CROWDED[unit], f"live-set-crowded-{unit}", unit * times)
+        made.append(drives[0])
+    assert made[0], "no reading was driven — the witness proves nothing"
+    assert all(after <= 3 * before for before, after in zip(made, made[1:])), made
+
+
+RELIEVED = (
+    """# @lexical p q
+root ::= p+
+p ::= "a" q* | [ab]+ s?
+q ::= "b"
+r ::= "b"+ s* | [b;]*
+s ::= [ab]+
+""",
+    """# @lexical x z
+root ::= y* | [ab] z
+x ::= z* [a;]? z+
+y ::= [ab] z? "b" "a"+ | "a" z* [a;] | "ab" [ab] [ab]+
+z ::= "b"+ | "a"+ "b"* "a"+
+""",
+)
+"""In the first, readings that tie meet at one place, and a third ranked above
+both. In the second a witness has settled the boundary, and the relieved set
+hands on what the witness, which chose for an audit, could not."""
+
+
+@pytest.mark.parametrize(
+    ("source", "text", "model"),
+    [
+        (RELIEVED[0], "abbaaaaaabaa", "Root((P('abbaaaaaabaa'),))"),
+        (RELIEVED[1], "baaabbaaa", "RootArm2('b', Z('aaabbaaa'))"),
+        (
+            WIDE,
+            ";aa;;aa;;aa;;aa;;aa;",
+            "Root((QArm2(S(';'), 'aa;;aa;;aa;;aa;;aa'),), S(';'))",
+        ),
+        (
+            WIDE,
+            ";aa;;aa;;aa;;aa;;aa;;",
+            "Root((QArm2(S(';'), 'aa;;aa;;aa;;aa;;aa;'),), S(';'))",
+        ),
+    ],
+    ids=["a-tie-beaten", "driven-on-to-hand-on", "many-places", "and-one-more"],
+)
+def test_a_relieved_set_answers_predictively(
+    source: str, text: str, model: str
+) -> None:
+    """A set past its bound that is merged place by place still answers."""
+    predictive, gated = answers(source, f"live-set-relieved-{text}", text)
+    assert predictive == gated == model

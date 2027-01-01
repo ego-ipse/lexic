@@ -48,7 +48,9 @@ def test_one_engine_requests_only_the_exact_lexic_variant(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Filtering happens before construction, not after neighbouring rows run."""
-    bench = cast(Bench, SimpleNamespace(name="json", corpus="small", full="large"))
+    bench = cast(
+        Bench, SimpleNamespace(name="json", corpus="small", full="large", messages=None)
+    )
     seen: list[frozenset[str] | None] = []
 
     def parse(_text: str) -> object:
@@ -79,7 +81,10 @@ def test_worker_samples_only_the_exact_build_it_was_given(
         return object()
 
     bench = cast(
-        Bench, SimpleNamespace(name="json", full="full", lexical=(), non_semantic=())
+        Bench,
+        SimpleNamespace(
+            name="json", full="full", lexical=(), non_semantic=(), messages=None
+        ),
     )
     monkeypatch.setattr(
         worker,

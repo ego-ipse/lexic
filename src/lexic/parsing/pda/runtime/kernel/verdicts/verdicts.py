@@ -101,12 +101,15 @@ class Verdicts[Carry](LiveSet[Carry]):
             if ((char == "" or char in chars) if negated else char not in chars)
             else self._beyond_class(arm, i, pos)
         )
+        if cls == REST_DEAD or (
+            self._caches.scope.whole()
+            and stop_side_dead(self.stack, arm, i, self.text, pos)
+        ):
+            return True  # stopping is dead: taking is forced, and no choice
         if self._caches.probing:  # inside a reading: it splits, never guesses
-            if cls == REST_DEAD or (
-                self._caches.scope.whole()
-                and stop_side_dead(self.stack, arm, i, self.text, pos)
-            ):
-                return True  # stopping is dead: taking is forced
+            way = self._chosen(i, 2)
+            if way >= 0:
+                return way == 1
             raise self._split(
                 [
                     self._side(arm, i, pos, None),
@@ -139,6 +142,9 @@ class Verdicts[Carry](LiveSet[Carry]):
         live = [end for end in ends[:-1] if not self._stop_dead(arm, i, end)]
         if not live:
             return ends[-1]
+        way = self._chosen(i, len(live) + 1)
+        if way >= 0:
+            return [*live, ends[-1]][way]
         sides = [self._side(arm, i, end, None) for end in (*live, ends[-1])]
         raise self._split(sides, both.pos)
 
@@ -400,22 +406,29 @@ class Verdicts[Carry](LiveSet[Carry]):
         owns ``sink``. Nor where the island is the whole of an attempt sub-run
         whose root passes its one item's model through (:func:`_whole_run`):
         its ends are that sub-run's, which its caller carries, beside the
-        boundary it attempts.
+        boundary it attempts. A witness leaves them there too: the live drive is to
+        meet its choices.
 
         :raises IslandEnds: When a verdict forks, or no verdict can be asked.
         :raises Split: Inside a reading.
         """
-        if k < 0 or (not self._caches.probing and _whole_run(self.stack[-1], self.pos)):
+        splits = self._caches.probing and self._caches.scope.witness is None
+        if k < 0 or (not splits and _whole_run(self.stack[-1], self.pos)):
             two.sink = sink if k < 0 else self.stack[-1].out
             raise two
         if self._caches.probing:  # inside a set: the reading splits
             if two.refused:  # a refused end is no child: no value to rank
                 raise two
-            raise self._split(
-                [self._extent_side(k, end, values) for end, values in self._picks(two)],
-                self.pos,
-            )
-        end, values = self._kept_end(two, partial(self._extent_side, k))
+            picks = self._picks(two)
+            way = self._chosen(k, len(picks))
+            if way < 0:
+                raise self._split(
+                    [self._extent_side(k, end, values) for end, values in picks],
+                    self.pos,
+                )
+            end, values = picks[way]
+        else:
+            end, values = self._kept_end(two, partial(self._extent_side, k))
         sink.extend(values)
         self.pos += end
 
@@ -440,9 +453,13 @@ class Verdicts[Carry](LiveSet[Carry]):
         if self._caches.probing:  # inside a set: the reading splits
             if two.refused:  # a refused end is no child: no value to rank
                 raise two
+            picks = self._picks(two)
+            way = self._chosen(i, len(picks), False)
+            if way >= 0:  # whether it is taken at all is the loop's next choice
+                return pos + picks[way][0], picks[way][1]
             ends = [
                 self._iteration_side((arm, i, pos), end, values)
-                for end, values in self._picks(two)
+                for end, values in picks
             ]
             if self._stop_dead(arm, i, pos):
                 raise self._split(ends, pos)

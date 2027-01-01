@@ -54,7 +54,7 @@ from lexic.parsing.pda.runtime.kernel.deferral.parks import (
 )
 from lexic.parsing.pda.runtime.kernel.driver import PdaKernel
 from lexic.parsing.pda.runtime.kernel.verdicts.floors import PENDING, UNSEEN
-from lexic.parsing.pda.runtime.kernel.verdicts.liveset import (
+from lexic.parsing.pda.runtime.kernel.verdicts.readings import (
     Split,
     Strand,
     split_children,
@@ -377,6 +377,7 @@ class Resuming[Carry](PdaKernel[Carry]):
         :raises ProbeFork: A boundary inside a live resume's re-run goes both
             ways, and no set stands to carry them: undecidable, not a death.
         """
+        self._strayed()
         if scope == SIDE:
             return self._resume_side(park, cut, limit)
         ctx = park.memo.side

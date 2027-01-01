@@ -299,3 +299,13 @@ def test_a_sub_stream_keeps_its_type_and_order(json_grammar: CompiledGrammar) ->
     scans = watched(json_grammar, JSON_DOC).events.of_kind("scan")
     assert isinstance(scans, Trace)
     assert [event.order for event in scans] == sorted(event.order for event in scans)
+
+
+def test_a_witness_is_an_event() -> None:
+    """A set past its bounds asks whether its last way lives, and the account
+    says so and what came of it."""
+    compiled = compile_from_path(GROUND_TRUTH / "vyx.gbnf")
+    text = "!P r:@a L2< " + "\\n".join(["k=v"] * 24) + " >"
+    probes = watched(compiled, text).events.of_kind("probe")
+    asked = [str(event.verdict) for event in probes if "witness" in event.verdict]
+    assert len(asked) == 1 and asked[0].endswith("is kept")

@@ -18,7 +18,15 @@ from lexic.parsing.pda.runtime.kernel.verdicts.verdicts import Verdicts
 def test_the_package_declares_no_surface_of_its_own() -> None:
     """A marker: nothing but its docstring and the modules below it."""
     own = {name for name in vars(verdicts) if not name.startswith("__")}
-    assert own <= {"floors", "liveset", "sides", "verdicts"}
+    modules = {
+        "floors",
+        "liveset",
+        "readings",
+        "sides",
+        "verdicts",
+        "witness",
+    }
+    assert own <= modules
 
 
 def test_the_kernel_inherits_the_group_in_order() -> None:

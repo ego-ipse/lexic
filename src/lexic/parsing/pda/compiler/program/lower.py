@@ -160,7 +160,11 @@ def _flatten_arm(specs: Sequence[ItemSpec], low: Lowering) -> FlatArm:
         gate_kind, gate_body = _flatten_gate(spec.gate)
         gate_kinds.append(gate_kind)
         gate_data.append(gate_body)
-        deferred.append(spec.gate.deferred if isinstance(spec.gate, StopGate) else None)
+        deferred.append(
+            spec.gate.deferred
+            if isinstance(spec.gate, (StopGate, KTupleGate))
+            else None
+        )
     arm = FlatArm.__new__(FlatArm)
     arm.n = len(kinds)
     arm.kinds = tuple(kinds)

@@ -23,12 +23,12 @@ a shed helper becomes a PUBLIC name in its new home.
 
 from __future__ import annotations
 
-from typing import Any, Sequence
+from typing import Sequence
 
 from lexic.exceptions import UnsupportedConstructError
 from lexic.ir import IrItem
 from lexic.parsing.earley.kernel.tables.decider import SCAN_SKIP, SPLIT_GREEDY
-from lexic.parsing.pda.analysis.cursors import Notes, Scope, Site
+from lexic.parsing.pda.analysis.cursors import Notes, Oracle, Scope, Site
 from lexic.parsing.pda.analysis.gates import kwindow
 from lexic.parsing.pda.analysis.gates.greedy import greedy_loop_gate
 from lexic.parsing.pda.analysis.gates.noise import (
@@ -45,7 +45,7 @@ from lexic.parsing.pda.core.charsets import CharSet
 
 
 def store_loop_gate(
-    analysis: Any, item: IrItem, spec: tuple[tuple[CharSet, ...], ...]
+    analysis: Oracle, item: IrItem, spec: tuple[tuple[CharSet, ...], ...]
 ) -> None:
     """File a demoted loop's ``taken`` windows under the item node's identity.
 
@@ -64,7 +64,7 @@ def store_loop_gate(
 
 
 def demote_arms(
-    analysis: Any,
+    analysis: Oracle,
     arms: list[Sequence[IrItem]],
     site: Site,
     notes: Notes,
@@ -92,7 +92,7 @@ def demote_arms(
 
 
 def demote_follow_windows(
-    analysis: Any, arms: Sequence[Sequence[IrItem]], label: str, notes: Notes
+    analysis: Oracle, arms: Sequence[Sequence[IrItem]], label: str, notes: Notes
 ) -> bool:
     """Empty-arm FOLLOW\\ :sub:`k` demotion: the arm gate asked at the rule's
     FOLLOW\\ :sub:`k` windows (:func:`kwindow.window_depths`); store the
@@ -108,7 +108,7 @@ def demote_follow_windows(
 
 
 def demote_struct_arm(
-    analysis: Any, arms: Sequence[Sequence[IrItem]], label: str, notes: Notes
+    analysis: Oracle, arms: Sequence[Sequence[IrItem]], label: str, notes: Notes
 ) -> bool:
     """The empty-arm structured-noise demotion: store the scan gate + escape
     arm index in its taxonomy channel plus the soft note. ``False`` ⇒ no
@@ -127,7 +127,7 @@ def demote_struct_arm(
 
 
 def demote_loop(
-    analysis: Any, items: Sequence[IrItem], k: int, scope: Scope, notes: Notes
+    analysis: Oracle, items: Sequence[IrItem], k: int, scope: Scope, notes: Notes
 ) -> bool:
     """The loop take/skip demotion cascade, storing the winning spec under the
     item node's identity plus the soft note. ``False`` ⇒ the decision stays an
@@ -167,7 +167,7 @@ def demote_loop(
 
 
 def _separable_loop(
-    analysis: Any, items: Sequence[IrItem], k: int, scope: Scope, notes: Notes
+    analysis: Oracle, items: Sequence[IrItem], k: int, scope: Scope, notes: Notes
 ) -> bool:
     """The tiers that ask whether the loop's take/skip decision SEPARATES.
 

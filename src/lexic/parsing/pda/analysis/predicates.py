@@ -38,6 +38,7 @@ from lexic.parsing.pda.analysis.cursors import (
     ConflictCtx,
     FeedCtx,
     FollowPass,
+    Oracle,
     Scope,
     Site,
 )
@@ -402,9 +403,18 @@ def item_nullable(d: GrammarAnalysis, item: IrItem) -> bool:
     return item.vanishes(d.nullable)
 
 
-def seq_nullable(d: GrammarAnalysis, items: Sequence[IrItem]) -> bool:
+def seq_nullable(d: Oracle, items: Sequence[IrItem]) -> bool:
     """Whether every item in a sequence arm is nullable (empty arm → True)."""
     return all(item.vanishes(d.nullable) for item in items)
+
+
+def empty_twice(d: GrammarAnalysis, body: IrAlternation) -> bool:
+    """Whether two arms of ``body``, or of a group inside it, can match nothing:
+    a clone keeps one of them, so its empty match may have a second value."""
+    groups = [i.atom for arm in body for i in arm if isinstance(i.atom, IrAlternation)]
+    return sum(seq_nullable(d, arm) for arm in body) > 1 or any(
+        empty_twice(d, group) for group in groups
+    )
 
 
 def unit_runs(rules: Mapping[str, IrRule]) -> frozenset[str]:

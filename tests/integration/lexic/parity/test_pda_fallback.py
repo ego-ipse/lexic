@@ -24,13 +24,12 @@ from lexic.parsing.products import earley_model
 from tests.paths import GROUND_TRUTH
 from tests.unit.lexic.parsing.parsing_helpers import prod
 
-# The pinned fallback input: an inline body whose value and escaped line each
-# run on through every separator after them. ``k=``'s value and the ``\#``
-# line can end at each ``\n``, so a boundary inside a reading splits it again
-# at every separator, and past the nesting bound the PDA reports the refusal
-# rather than guess.
+# The pinned fallback input: a body whose table lines and comments alternate.
+# Each value and comment can end at every ``\n`` after it, so the live set
+# passes its bound, and no single way is known to outlast the others: the PDA
+# reports the refusal rather than guess.
 FALLBACK_GRAMMAR = GROUND_TRUTH / "vyx.gbnf"
-FALLBACK_INPUT = "!R k=\\n\\#\\na\\n\\\\\\n\\n\\n\\n# >"
+FALLBACK_INPUT = "!P r:@a L2< " + "\\n".join(["T:n=o:a", "# x"] * 8) + " >"
 
 
 def test_a_run_that_takes_its_separator_forces_pda_fallback():

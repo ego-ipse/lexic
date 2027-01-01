@@ -44,7 +44,7 @@ from lexic.parsing.pda.runtime.kernel.deferral.parks import (
     snapshot,
 )
 from lexic.parsing.pda.runtime.kernel.verdicts.floors import PENDING, SPANNED
-from lexic.parsing.pda.runtime.kernel.verdicts.liveset import Level
+from lexic.parsing.pda.runtime.kernel.verdicts.readings import Level
 from tests.unit.lexic.parsing.pda.runtime.flat_support import flat_arm, flat_clone
 from tests.unit.lexic.parsing.pda.runtime.kernel.deferral.deferral_support import (
     Values,

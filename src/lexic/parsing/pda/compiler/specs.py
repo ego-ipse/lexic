@@ -203,9 +203,12 @@ class KTupleGate(NamedTuple):
     recomputed) — chess ``nonpawn``, separable at ``k = 3`` via rule-FOLLOW.
 
     :ivar windows: The ``taken`` windows — ``≤k``-length CharSet tuples.
+    :ivar deferred: As :attr:`StopGate.deferred`, for a loop whose windows
+        decide its exits and nothing else.
     """
 
     windows: tuple[tuple[CharSet, ...], ...]
+    deferred: Loopback | None = None
 
 
 class PeekGate(NamedTuple):

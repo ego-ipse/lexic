@@ -12,8 +12,11 @@ from lexic.parsing.pda.compiler.program.opcodes import BUILD_FOLD, BUILD_SEQ
 from lexic.parsing.pda.core.charsets import CharSet
 from lexic.parsing.pda.runtime.admission import (
     NESTING_DEPTH,
+    Ahead,
+    Boundary,
     KernelCaches,
     RunScope,
+    Witness,
     admits,
     admitted,
     composes,
@@ -323,13 +326,21 @@ def test_a_planned_answer_is_given_only_to_the_boundary_it_was_planned_for():
     """Answers are given in order, each to the boundary its key names; the
     first boundary that is not the next planned one drops the plan."""
     stack: list[Frame[IrSelf]] = []
-    scope = RunScope()
-    assert scope.answered(stack, 3, 2) == -1
+    ahead = Ahead()
+    assert ahead.answered(stack, 3, 2) == -1
     key = (*control_signature(stack, 3), 2)
-    scope.answers = [((*control_signature(stack, 5), 2), 0), (key, 1)]
-    assert scope.answered(stack, 3, 2) == 1
-    assert scope.answered(stack, 4, 2) == -1
-    assert not scope.answers
+    ahead.answers = [((*control_signature(stack, 5), 2), 0), (key, 1)]
+    assert ahead.answered(stack, 3, 2) == 1
+    assert ahead.answered(stack, 4, 2) == -1
+    assert not ahead.answers
+
+
+def test_early_witnesses_are_afforded_until_so_much_failed():
+    """One is asked for while what failed is short of the most."""
+    ahead = Ahead()
+    assert ahead.affords(50)
+    ahead.failed = 50
+    assert not ahead.affords(50)
 
 
 @pytest.mark.parametrize(
@@ -394,3 +405,59 @@ def test_a_live_frame_and_its_saved_scalars_key_alike() -> None:
     frame.count = 9
     (_id, _i, key, _clone, _start) = control_signature([frame], 0)[2][0]
     assert key == count_key(arm, frame.i, frame.count, clone) == -1
+
+
+def _choice(pos: int, height: int, ways: int) -> Boundary:
+    """A boundary at ``pos`` under ``height`` frames that can go ``ways`` ways."""
+    return pos, height, (), ways
+
+
+def test_a_witness_takes_the_most_until_a_way_is_forced() -> None:
+    """The forced ways come first; the last way of every boundary after them."""
+    witness = Witness([0], 0)
+    assert [witness.choose(_choice(at, 1, 3), 1, -1) for at in (0, 4)] == [0, 2]
+
+
+def test_a_witness_takes_its_last_choice_back() -> None:
+    """The last one with an earlier way; the ones after it are open again."""
+    witness = Witness([], 0)
+    for at, ways in enumerate((2, 3, 1)):
+        witness.choose(_choice(at, 1, ways), 1, -1)
+    assert witness.taken_back() == [1, 1]
+    assert not Witness([], 0).taken_back()
+
+
+def test_a_witness_is_unbroken_until_a_choice_proves_nothing() -> None:
+    """What is chosen after that one is handed on by no one."""
+    witness = Witness([], 0)
+    assert witness.unbroken()
+    found = []
+    for at, depth in enumerate((1, -1, 1)):
+        witness.choose(_choice(at, 1, 2), depth, -1)
+        found.append(witness.unbroken())
+    assert found == [True, False, False]
+
+
+def test_what_a_failed_run_chose_proves_nothing() -> None:
+    """Only the choices made above its root since it began."""
+    witness = Witness([], 0)
+    for at, height in ((1, 3), (4, 2), (4, 3)):
+        witness.choose(_choice(at, height, 2), height, -1)
+    witness.missed(2, 4)
+    assert [choice.depth for choice in witness.choices] == [3, 2, -1]
+
+
+@pytest.mark.parametrize(
+    ("inside", "depths"),
+    [((4, 3), [-1, -1]), ((4, 2), [-1, -1]), ((4, 1), [1, -1]), ((3, 3), [3, -1])],
+    ids=["in-its-run", "its-ends", "below", "before"],
+)
+def test_a_way_taken_back_proves_nothing_nor_what_was_chosen_inside_it(
+    inside: tuple[int, int], depths: list[int]
+) -> None:
+    """One reading of the last way died; another may live, by a choice inside it
+    or by an end nobody asked about. A choice made elsewhere stays."""
+    witness = Witness([1, 0], 0)
+    witness.choose(_choice(*inside, 2), inside[1], -1)
+    witness.choose(_choice(4, 2, 2), 2, -1)
+    assert [choice.depth for choice in witness.choices] == depths

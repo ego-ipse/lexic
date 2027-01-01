@@ -210,7 +210,7 @@ class Sides[Carry](Floors[Carry]):
 
         Swapped in and out under one discipline, and counted as probing so a
         both-viable boundary inside it splits the reading it is
-        (:class:`~.liveset.Split`) rather than deciding: a split passes every
+        (:class:`~.readings.Split`) rather than deciding: a split passes every
         handler here, and the ``finally`` restores the live stack. A side
         drives one original frame at a time (:meth:`_drive_floors`).
         """

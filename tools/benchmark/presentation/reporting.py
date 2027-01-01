@@ -153,6 +153,9 @@ def report_block(block: Block, color: bool) -> None:
         if len(sizes) > 1
         else f"{max(sizes, default=len(bench.corpus)):,} chars"
     )
+    if bench.messages is not None:
+        kept = " / ".join(str(len(one)) for one in bench.messages)
+        note = f"{kept} messages in turn, plain / marked"
     print(
         f"\n─── {bench.name} · {note} · one grammar, "
         "every engine · bars log-scaled, full bar = slowest"

@@ -15,6 +15,32 @@ from __future__ import annotations
 from lexic.exceptions import UnsupportedConstructError
 from lexic.ir import IrAst, inline_refs
 
+_VYX = (
+    (
+        "col-name",
+        "field-list",
+        "label-field",
+        "nl-head",
+        "nl-word",
+        "performative",
+        "pipe-unquoted",
+        "quoted-char",
+        "r-field",
+        "ref",
+        "ref-field",
+        "s-field",
+        "scope-path",
+        "scope-word",
+        "spread",
+        "subtable-ref",
+        "template-use",
+        "unquoted",
+        "vyx-file",
+    ),
+    (),
+)
+"""The vyx grammar's declarations, shared by every case over it."""
+
 DIRECTIVES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "abnf-meta": (
         (
@@ -90,30 +116,9 @@ DIRECTIVES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "nested": ((), ()),
     "split-nullable": ((), ()),
     "wrapped-unit": ((), ()),
-    "vyx": (
-        (
-            "col-name",
-            "field-list",
-            "label-field",
-            "nl-head",
-            "nl-word",
-            "performative",
-            "pipe-unquoted",
-            "quoted-char",
-            "r-field",
-            "ref",
-            "ref-field",
-            "s-field",
-            "scope-path",
-            "scope-word",
-            "spread",
-            "subtable-ref",
-            "template-use",
-            "unquoted",
-            "vyx-file",
-        ),
-        (),
-    ),
+    "vyx": _VYX,
+    "vyx-mixed": _VYX,
+    "vyx-long": _VYX,
 }
 """Each case's EXACT authored directive sets — benchmark data, not a heuristic.
 

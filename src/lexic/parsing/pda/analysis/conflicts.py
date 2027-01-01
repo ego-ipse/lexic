@@ -1,12 +1,9 @@
 """Late conflict classifiers shared by the PDA grammar analysis."""
 
-# This module is the split implementation half of GrammarAnalysis.
-# pylint: disable=protected-access
-
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, Sequence
+from typing import Sequence
 
 from lexic.ir import (
     IrCharClass,
@@ -24,8 +21,15 @@ from lexic.parsing.earley.kernel.tables.decider import (
     NOISE_GREEDY,
     STOP_SET,
 )
-from lexic.parsing.pda.analysis.cursors import ConflictCtx, Cont, Notes, Scope, Site
-from lexic.parsing.pda.analysis.demote import demote_loop
+from lexic.parsing.pda.analysis.cursors import (
+    ConflictCtx,
+    Cont,
+    Notes,
+    Oracle,
+    Scope,
+    Site,
+)
+from lexic.parsing.pda.analysis.demote import demote_loop, store_loop_gate
 from lexic.parsing.pda.analysis.gates.kwindow import FOLLOW_LOOP_K
 from lexic.parsing.pda.analysis.gates.noise import noise_greedy_licensed
 from lexic.parsing.pda.analysis.gates.windows import (
@@ -34,6 +38,7 @@ from lexic.parsing.pda.analysis.gates.windows import (
     UNK,
     FollowWindows,
     KWindowFirst,
+    Pref,
     separable,
 )
 from lexic.parsing.pda.analysis.predicates import (
@@ -50,7 +55,7 @@ from lexic.parsing.pda.core.loopback import Loopback
 
 
 def file_attempt_loop(
-    analysis: Any, items: Sequence[IrItem], k: int, scope: Scope, notes: Notes
+    analysis: Oracle, items: Sequence[IrItem], k: int, scope: Scope, notes: Notes
 ) -> bool:
     """Cover an ungatable loop's conflict note with the attempt licence — a
     greedy take with rollback, committed as the decider's split answer — where
@@ -66,7 +71,7 @@ def file_attempt_loop(
 
 
 def license_attempt(
-    analysis: Any, items: Sequence[IrItem], k: int, scope: Scope
+    analysis: Oracle, items: Sequence[IrItem], k: int, scope: Scope
 ) -> None:
     """Give loop ``k`` the attempt licence: each iteration a sub-run that closes
     the loop when it fails, audited where stopping goes on too."""
@@ -74,7 +79,7 @@ def license_attempt(
 
 
 def defer_stop_set(
-    analysis: Any,
+    analysis: Oracle,
     at: tuple[Sequence[IrItem], int],
     scope: Scope,
     notes: Notes,
@@ -98,25 +103,70 @@ def defer_stop_set(
     """
     items, k = at
     note = f"{scope.rule}[{k}]: loop stop-set applied"
-    first = analysis.atom_first(items[k].atom)
-    soft = analysis.cont_at(items, k, scope.tail)
-    loopback = soft.subtract(
-        analysis.structural_cont_at(items, k, scope.structural_tail)
-    )
     if unexited:
-        if first.overlaps(loopback):
-            heads = first.subtract(first.subtract(loopback))
-            analysis.taxonomy.loops.deferred[id(items[k])] = deferred_loopback(
-                analysis.follows.windows(FOLLOW_LOOP_K), scope.rule, heads
-            )
+        if mark_loopback(analysis, at, scope):
             notes.picks_extent(f"{note} (runs longest, deferred)", STOP_SET)
             return
         notes.picks_extent(f"{note} (runs longest)", STOP_SET)
         return
-    if first.overlaps(loopback) and _swallows_a_site(analysis, scope.rule, first):
+    first = analysis.atom_first(items[k].atom)
+    meets = first.overlaps(_loopback_at(analysis, at, scope))
+    if meets and _swallows_a_site(analysis, scope.rule, first):
         notes.hard.append(f"{scope.rule}[{k}]: loop stop-set meets a loopback")
         return
     notes.stop_sets.append(note)
+
+
+def file_exit_gate(
+    analysis: Oracle,
+    at: tuple[Sequence[IrItem], int],
+    scope: Scope,
+    notes: Notes,
+    gate: tuple[tuple[CharSet, ...], ...],
+) -> None:
+    """File the stop-set of item ``k`` (``at`` is ``(items, k)``) whose exits
+    two characters decide, as ``gate`` does. It answers for the exits alone: at
+    every other character it takes, so a loopback, which is no exit, defers the
+    loop as an unexited one (:func:`defer_stop_set`).
+    """
+    items, k = at
+    notes.picks_extent(
+        f"{scope.rule}[{k}]: loop stop-set applied (exit decided two deep)", STOP_SET
+    )
+    if STOP_SET in notes.grants:
+        store_loop_gate(analysis, items[k], gate)
+        mark_loopback(analysis, at, scope)
+
+
+def _loopback_at(
+    analysis: Oracle, at: tuple[Sequence[IrItem], int], scope: Scope
+) -> CharSet:
+    """What only a repetition's next iteration takes after item ``k``: its soft
+    continuation, less its structural one."""
+    items, k = at
+    return analysis.cont_at(items, k, scope.tail).subtract(
+        analysis.structural_cont_at(items, k, scope.structural_tail)
+    )
+
+
+def mark_loopback(
+    analysis: Oracle, at: tuple[Sequence[IrItem], int], scope: Scope
+) -> bool:
+    """Mark item ``k`` (``at`` is ``(items, k)``) as deferred where its FIRST
+    meets a loopback: it runs on through a stop there.
+
+    :returns: Whether it met one.
+    """
+    items, k = at
+    first = analysis.atom_first(items[k].atom)
+    loopback = _loopback_at(analysis, at, scope)
+    if not first.overlaps(loopback):
+        return False
+    heads = first.subtract(first.subtract(loopback))
+    analysis.taxonomy.loops.deferred[id(items[k])] = deferred_loopback(
+        analysis.follows.windows(FOLLOW_LOOP_K), scope.rule, heads
+    )
+    return True
 
 
 def deferred_loopback(follows: FollowWindows, name: str, heads: CharSet) -> Loopback:
@@ -134,7 +184,7 @@ def deferred_loopback(follows: FollowWindows, name: str, heads: CharSet) -> Loop
     return Loopback(heads, tuple((cells, state == END) for cells, state in kept))
 
 
-def _swallows_a_site(analysis: Any, name: str, first: CharSet) -> bool:
+def _swallows_a_site(analysis: Oracle, name: str, first: CharSet) -> bool:
     """Whether at some site rule ``name`` is followed at, every character that
     may follow it is one ``first`` takes: there the run swallows the site's
     closer whole, so the longest take always runs past its end and its span
@@ -148,7 +198,9 @@ def _swallows_a_site(analysis: Any, name: str, first: CharSet) -> bool:
     )
 
 
-def _closing_sites(analysis: Any, windows: Any, name: str, seen: set[str]) -> list:
+def _closing_sites(
+    analysis: Oracle, windows: FollowWindows, name: str, seen: set[str]
+) -> list[set[Pref]]:
     """The window sets of every site rule ``name`` is followed at, read through
     the rules it is a whole arm of where it is nothing else."""
     seen.add(name)
@@ -181,7 +233,7 @@ def _names(item: IrItem, name: str) -> bool:
 
 
 def soft_gap_conflict(
-    analysis: Any,
+    analysis: Oracle,
     items: Sequence[IrItem],
     k: int,
     scope: Scope,
@@ -216,7 +268,7 @@ def soft_gap_conflict(
 
 
 def _iteration_meets_a_follower(
-    analysis: Any, items: Sequence[IrItem], k: int, first: CharSet
+    analysis: Oracle, items: Sequence[IrItem], k: int, first: CharSet
 ) -> bool:
     """Whether loop ``k``'s take, once its gate admitted it, can cost the
     carving that completes where a follower of another atom could have read
@@ -243,7 +295,7 @@ def _iteration_meets_a_follower(
 
 
 def _one_character_optional(
-    analysis: Any, item: IrItem, spans: list[dict[str, Span]]
+    analysis: Oracle, item: IrItem, spans: list[dict[str, Span]]
 ) -> bool:
     """Whether ``item`` reads one character per iteration and may read none.
 
@@ -256,7 +308,7 @@ def _one_character_optional(
     return SPAN.resolve(item.atom).eval(analysis, item.atom, (spans[0],)) == (1.0, 1.0)
 
 
-def attempt_spec(analysis: Any, arms: Sequence[Sequence[IrItem]]) -> AttemptSpec:
+def attempt_spec(analysis: Oracle, arms: Sequence[Sequence[IrItem]]) -> AttemptSpec:
     """The ordered-attempt plan for one conflicted alternation.
 
     Authored arm order, nullable arms last: a nullable arm tried first
@@ -271,7 +323,7 @@ def attempt_spec(analysis: Any, arms: Sequence[Sequence[IrItem]]) -> AttemptSpec
 
 
 def attempt_group(
-    analysis: Any,
+    analysis: Oracle,
     arms: Sequence[Sequence[IrItem]],
     site: Site,
     notes: Notes,
@@ -297,7 +349,7 @@ def attempt_group(
 
 
 def sub_conflict(
-    analysis: Any,
+    analysis: Oracle,
     items: Sequence[IrItem],
     k: int,
     scope: Scope,
@@ -323,7 +375,7 @@ def text_only(rule: IrRule) -> bool:
     return not has_reference(rule.body)
 
 
-def may_steal(analysis: Any, rule: IrRule) -> bool:
+def may_steal(analysis: Oracle, rule: IrRule) -> bool:
     """Whether ``rule``'s text is matched item by item with nothing to say the
     match is right: a text-only rule with an arm of two items or more that
     :func:`greedy_exact` does not cover. Whether its own extent proof declines
@@ -337,7 +389,7 @@ def may_steal(analysis: Any, rule: IrRule) -> bool:
     )
 
 
-def greedy_exact(analysis: Any, rule: IrRule) -> bool:
+def greedy_exact(analysis: Oracle, rule: IrRule) -> bool:
     """Whether a greedy left-to-right match of ``rule`` ends where its longest
     match does, so the match stands for the island's own longest completion.
 
@@ -358,7 +410,7 @@ def greedy_exact(analysis: Any, rule: IrRule) -> bool:
     return separable(firsts) and all(_arm_greedy_exact(analysis, arm) for arm in arms)
 
 
-def _arm_greedy_exact(analysis: Any, items: Sequence[IrItem]) -> bool:
+def _arm_greedy_exact(analysis: Oracle, items: Sequence[IrItem]) -> bool:
     """One arm's half of :func:`greedy_exact`."""
     for j, item in enumerate(items):
         if not isinstance(item.atom, (IrLiteral, IrCharClass, IrNot)):

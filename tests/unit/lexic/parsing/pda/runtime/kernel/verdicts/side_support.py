@@ -11,7 +11,13 @@ from lexic.parsing.pda.runtime.admission import Side
 from lexic.parsing.pda.runtime.build import Frame
 from lexic.parsing.pda.runtime.kernel import decisions
 from lexic.parsing.pda.runtime.kernel.kernel import PdaKernel
-from lexic.parsing.pda.runtime.kernel.verdicts import floors, liveset, sides, verdicts
+from lexic.parsing.pda.runtime.kernel.verdicts import (
+    floors,
+    liveset,
+    readings,
+    sides,
+    verdicts,
+)
 from tests.paths import GROUND_TRUTH
 from tests.unit.lexic.parsing.pda.runtime.flat_support import flat_arm, flat_clone
 from tests.unit.lexic.parsing.pda.runtime.pda_runtime_helpers import compiled_and_pda
@@ -29,6 +35,11 @@ def live_kernel(text: str = "{}") -> PdaKernel:
 
 TOP: Frame[str] = Frame(flat_arm(1), [], flat_clone(), 0)
 """A side's copy of the boundary's frame, for a side built by hand."""
+
+
+def open_side(pos: int) -> Side:
+    """A reading still open at ``pos``, on a stack of its own."""
+    return [Frame(TOP.arm, [], TOP.clone, 0)], pos, None, [], [], [], [TOP], ()
 
 
 def completed_side[Carry](end: int, root: list[Carry]) -> Side:
@@ -114,7 +125,7 @@ def span_tally(kernel: type[PdaKernel], tables, executor, text: str, monkeypatch
         """`_span_both`, noting a split and whether a span check stood around it."""
         try:
             return span_both(self, arm, i, pos, both)
-        except liveset.Split:
+        except readings.Split:
             tally["split", bool(checking[0])] += 1
             raise
 

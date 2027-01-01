@@ -590,7 +590,7 @@ class PdaCompiler(IrLeaf[IrSelf, IrSelf]):
             # the gate exists to adjudicate).
             kspec = analysis.taxonomy.loop_gates.get(id(item))
             if kspec is not None:
-                return KTupleGate(kspec)
+                return KTupleGate(kspec, analysis.taxonomy.loops.deferred.get(id(item)))
             pspec = analysis.taxonomy.pn_loop_gates.get(id(item))
             if pspec is not None:
                 return PeekGate(*pspec)

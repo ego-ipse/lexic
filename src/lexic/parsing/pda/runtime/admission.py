@@ -28,9 +28,12 @@ __all__ = [
     "NO_ROUTE",
     "RunScope",
     "Audit",
+    "Boundary",
+    "Choice",
     "Floor",
     "RouteLane",
     "Side",
+    "Witness",
     "control_signature",
     "count_key",
     "KernelCaches",
@@ -104,6 +107,14 @@ being parsed. The root output is held apart from the stack because a side that
 completes has emptied it."""
 
 
+type Control = tuple[int, int, tuple[tuple[int, int, int, int, int], ...]]
+"""A control state (:func:`control_signature`): the position, how many frames
+stand, and each frame's arm, item, iteration count, clone and span start."""
+
+type Boundary = tuple[int, int, tuple[tuple[int, int, int, int, int], ...], int]
+"""A boundary a reading came to: its control state, and its number of ways."""
+
+
 def admits(char: str, chars: Any, negated: Any) -> bool:
     """Whether an attempt entry's FIRST pre-filter admits the lookahead.
 
@@ -171,54 +182,115 @@ def composes(follow: Any, text: str, end: int) -> bool:
     return end >= len(text) or follow.has(text[end : end + 1])
 
 
-class RunScope:
-    """Where one kernel's run stands in its parse — whether its text and root
-    are the document's — and what its live sets already know.
+class Choice(NamedTuple):
+    """One boundary a witness came to, and the way it took.
 
-    :ivar delegate: Whether the run is a delegate's sub-run inside a parse,
-        whose root may end anywhere in the island's window.
-    :ivar cut: Whether the run reads a truncated text, whose end is not the
-        document's.
-    :ivar answers: The answers a decided live set left for the boundaries the
-        live drive meets next, last first, each with the boundary it answers
-        (:func:`~...verdicts.liveset.planned`).
-    :ivar nested: How many attempt sub-runs stand on the Python stack.
-    :ivar bound: How many may before one drives the rest by settling them
-        (``Attempting._attempt_run``) — the parse's in-place depth, set by
-        the kernel.
-    :ivar catching: Which drive a sub-run settling the suspended ones stands
-        in — one past the probing level it drives at, ``0`` for none: once
-        one does, every sub-run past it in the same drive suspends. A side's
-        drive is a level of its own, and a context that puts state back
-        clears it.
+    :ivar key: The boundary: its control state and its number of ways.
+    :ivar way: The way taken, in the decider's order.
+    :ivar depth: The least depth from which every frame on the stack ends where
+        the choice does; ``-1`` where the choice proves nothing.
+    :ivar under: The item of the frame before :attr:`depth` that pushed the
+        rest; ``-1`` where the choice was made in that frame itself.
     """
 
-    __slots__ = ("answers", "bound", "catching", "cut", "delegate", "nested")
+    key: Boundary
+    way: int
+    depth: int
+    under: int
 
-    answers: list[tuple[tuple[Any, ...], int]]
-    bound: int
-    catching: int
-    cut: bool
-    delegate: bool
-    nested: int
 
-    def __init__(self, delegate: bool = False) -> None:
-        """A run over the whole text, its sets knowing nothing yet."""
+class Witness:
+    """One way of a boundary being driven to the end of the text, the most
+    taken at every boundary it comes to (:mod:`~...verdicts.witness.witness`).
+
+    :ivar forced: The ways its first choices take instead.
+    :ivar audits: How many audit runs were in flight when it began.
+    :ivar audited: Whether it made a choice inside a later one.
+    :ivar choices: The choices it made, in order.
+    :ivar forks: How often it chose to go on from a fork of the stack, where a
+        choice stands in a frame the boundary did not; ``-1`` if it may not.
+    """
+
+    __slots__ = ("audited", "audits", "choices", "forced", "forks")
+
+    audited: bool
+    audits: int
+    choices: list[Choice]
+    forced: list[int]
+    forks: int
+
+    def __init__(self, forced: list[int], audits: int, forks: int = 0) -> None:
+        """A drive that has come to no boundary yet."""
+        self.forced = forced
+        self.audited = False
+        self.audits = audits
+        self.choices = []
+        self.forks = forks
+
+    def unbroken(self) -> bool:
+        """Whether each choice so far proves something: what comes after one
+        that does not is handed on by no one."""
+        return all(choice.depth >= 0 for choice in self.choices)
+
+    def choose(self, key: Boundary, depth: int, under: int) -> int:
+        """The way taken at the boundary ``key``: the forced one, else the last.
+
+        A forced one was taken back from the last, of which one reading died.
+        Another may live, by a choice made inside it at this same boundary or
+        by an end no boundary asked about: none of them proves anything.
+        """
+        at = len(self.choices)
+        way = self.forced[at] if at < len(self.forced) else key[-1] - 1
+        if way != key[-1] - 1:
+            self.missed(key[1], key[0])
+            self.choices = [
+                one._replace(depth=-1) if one.key[:-1] == key[:-1] else one
+                for one in self.choices
+            ]
+            depth = -1
+        self.choices.append(Choice(key, way, depth, under))
+        return way
+
+    def missed(self, depth: int, pos: int) -> None:
+        """The sub-run rooted at ``depth`` since ``pos`` failed: the choices
+        made inside it are no part of what the drive goes on as."""
+        self.choices = [
+            choice._replace(depth=-1)
+            if choice.key[0] >= pos and choice.key[1] > depth
+            else choice
+            for choice in self.choices
+        ]
+
+    def taken_back(self) -> list[int]:
+        """The ways to force next, the drive having died: its last choice that
+        has an earlier way takes that, the ones after it are open again. Empty
+        when none has."""
+        ways = [choice.way for choice in self.choices]
+        while ways and not ways[-1]:
+            ways.pop()
+        return [*ways[:-1], ways[-1] - 1] if ways else []
+
+
+class Ahead:
+    """What one run's live sets have found out ahead of its live drive.
+
+    :ivar answers: The answers a decided live set left for the boundaries the
+        live drive meets next, last first, each with the boundary it answers
+        (:func:`~...verdicts.readings.planned`).
+    :ivar failed: How much text stood before the early witnesses that were none.
+    """
+
+    __slots__ = ("answers", "failed")
+
+    answers: list[tuple[Boundary, int]]
+    failed: int
+
+    def __init__(self) -> None:
+        """Nothing found out yet."""
         self.answers = []
-        self.bound = 0
-        self.catching = 0
-        self.cut = False
-        self.delegate = delegate
-        self.nested = 0
+        self.failed = 0
 
-    def whole(self) -> bool:
-        """Whether the text is the whole document and the stack's root its
-        root: not a delegate's run, whose root may end anywhere in a window,
-        nor a run over a truncated text. Only then may a stop side be refuted
-        against the text (:func:`~...matchers.stop_side_dead`)."""
-        return not (self.delegate or self.cut)
-
-    def answered(self, stack: list[Frame[Any]], pos: int, ways: int) -> int:
+    def answered[Carry](self, stack: list[Frame[Carry]], pos: int, ways: int) -> int:
         """The way a decided set already chose at this boundary, or ``-1``.
 
         The next planned answer is the one for the boundary the live drive
@@ -233,6 +305,74 @@ class RunScope:
         answers.clear()
         return -1
 
+    def affords(self, most: int) -> bool:
+        """Whether one more early witness may fail, ``most`` characters being
+        what all of them may have had before them."""
+        return self.failed < most
+
+
+class RunScope:
+    """Where one kernel's run stands in its parse — whether its text and root
+    are the document's — and what its live sets already know.
+
+    :ivar delegate: Whether the run is a delegate's sub-run inside a parse,
+        whose root may end anywhere in the island's window.
+    :ivar cut: Whether the run reads a truncated text, whose end is not the
+        document's.
+    :ivar ahead: What its live sets found out ahead (:class:`Ahead`).
+    :ivar nested: How many attempt sub-runs stand on the Python stack.
+    :ivar bound: How many may before one drives the rest by settling them
+        (``Attempting._attempt_run``) — the parse's in-place depth, set by
+        the kernel.
+    :ivar catching: Which drive a sub-run settling the suspended ones stands
+        in — one past the probing level it drives at, ``0`` for none: once
+        one does, every sub-run past it in the same drive suspends. A side's
+        drive is a level of its own, and a context that puts state back
+        clears it.
+    :ivar witness: The drive that takes the most at every boundary, while one
+        runs (:class:`Witness`).
+    """
+
+    __slots__ = (
+        "ahead",
+        "bound",
+        "catching",
+        "cut",
+        "delegate",
+        "nested",
+        "witness",
+    )
+
+    ahead: Ahead
+    bound: int
+    catching: int
+    cut: bool
+    delegate: bool
+    nested: int
+    witness: Witness | None
+
+    def __init__(self, delegate: bool = False) -> None:
+        """A run over the whole text, its sets knowing nothing yet."""
+        self.ahead = Ahead()
+        self.bound = 0
+        self.catching = 0
+        self.cut = False
+        self.delegate = delegate
+        self.nested = 0
+        self.witness = None
+
+    def whole(self) -> bool:
+        """Whether the text is the whole document and the stack's root its
+        root: not a delegate's run, whose root may end anywhere in a window,
+        nor a run over a truncated text. Only then may a stop side be refuted
+        against the text (:func:`~...matchers.stop_side_dead`)."""
+        return not (self.delegate or self.cut)
+
+    def asks(self) -> bool:
+        """Whether a set may ask for a witness here: over the whole document,
+        and not inside another one's drive."""
+        return self.witness is None and self.whole()
+
 
 class KernelCaches[Carry](IrLeaf[IrSelf, IrSelf]):
     """One kernel run's scratch — the memos and the stop-probe depth.
@@ -242,7 +382,7 @@ class KernelCaches[Carry](IrLeaf[IrSelf, IrSelf]):
         built once and shared within one run).
     :ivar probing: How many side drives are live. Non-zero means a
         both-viable boundary splits the reading being driven rather than
-        deciding (:class:`~...verdicts.liveset.Split`). A counter rather than
+        deciding (:class:`~...verdicts.readings.Split`). A counter rather than
         a flag because each :meth:`_advance` counts its own drive.
     :ivar audits: The audit runs in flight, innermost last — one record per
         audited entry run, pushed around it, read only by a fork inside one.
@@ -280,7 +420,7 @@ class KernelCaches[Carry](IrLeaf[IrSelf, IrSelf]):
 
 NESTING_DEPTH = 16
 """How many forks deep a stack copy may already be — how many splits a live
-set's reading may come through (:class:`~...verdicts.liveset.Split`).
+set's reading may come through (:class:`~...verdicts.readings.Split`).
 
 A STACK bound, not a cost one: the set's own bounds bound the cost, while a
 copy's build reads its prefix back through every level, so sixteen stay far
@@ -494,7 +634,7 @@ def _fork(lst: list[Any], remap: dict[int, list[Any]]) -> list[Any]:
     return got
 
 
-def control_signature(stack: list[Frame], pos: int) -> tuple[Any, ...]:
+def control_signature(stack: list[Frame], pos: int) -> Control:
     """What a probe side must SHARE with the other to have a common future.
 
     The stack IS the continuation, so two sides at the same position with the

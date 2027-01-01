@@ -14,6 +14,7 @@ grammar appears in the document.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[3]
@@ -285,6 +286,17 @@ def vyx_corpus(rows: int) -> str:
         lines.append("free prose line about the widget catalogue")
     body = "\n".join(lines) + "\n"
     return f"T:w=o:inv s:@buyer r:@supplier\n!I %w n:7 L{len(body.encode())}<\n{body}>"
+
+
+def vyx_lines(lines: Sequence[str], newline: str, envelope: str = "!P r:@a") -> str:
+    """One packet whose block body is ``lines``.
+
+    ``newline`` is the line end as the text spells it: a real one, or the two
+    characters ``\\n``, which keep the whole packet on one line. The grammar does
+    not count the length budget, so it is a fixed one.
+    """
+    around = newline if newline == "\n" else " "
+    return f"{envelope} L2<{around}{newline.join(lines)}{around}>"
 
 
 def ground_truth(stem: str) -> str:
