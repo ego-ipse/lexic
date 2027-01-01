@@ -114,12 +114,15 @@ def _packet(line: str, lines: int) -> str:
     [
         *(
             ("plain", line, 64)
-            for line in ("x", "ab", "k=v", "a=b c=d", "a: b=c", "T:n=o:a")
+            for line in ("x", "ab", "k=v", "a=b c=d", "a: b=c", "T:n=o:a", "a=|b|c")
         ),
         ("plain", "$t [2]{a b}:", 16),
         ("plain", "$t [2]{a b}:", 64),
         ("lex", "$t [2]{a b}:", 64),
-        *(("lex", line, 12) for line in ("k=v", "a=b c=d", "a: b=c", "T:n=o:a")),
+        *(
+            ("lex", line, 12)
+            for line in ("k=v", "a=b c=d", "a: b=c", "T:n=o:a", "a=|b")
+        ),
     ],
 )
 def test_a_packet_of_many_equal_lines_is_answered(
@@ -130,7 +133,7 @@ def test_a_packet_of_many_equal_lines_is_answered(
     assert got == want
 
 
-@pytest.mark.parametrize("line", ["a: b=c", "a=b c=d", "T:n=o:a"])
+@pytest.mark.parametrize("line", ["a: b=c", "a=b c=d", "T:n=o:a", "a=|b|c", "a=|b"])
 def test_the_drives_do_not_grow_with_the_lines(
     monkeypatch: pytest.MonkeyPatch, line: str
 ) -> None:

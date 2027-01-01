@@ -6,6 +6,7 @@ from __future__ import annotations
 import pytest
 
 from lexic.parsing.pda.compiler.program.flatten import FlatArm, FlatClone
+from lexic.parsing.pda.compiler.program.gating import KWindowSelect
 from lexic.parsing.pda.compiler.program.opcodes import (
     OP_CC,
     OP_CC1,
@@ -14,9 +15,15 @@ from lexic.parsing.pda.compiler.program.opcodes import (
     OP_LIT1,
     OP_REF,
 )
+from lexic.parsing.pda.core.scanner import SG_MATCH, Recognizer, ScanGate
 from lexic.parsing.pda.runtime.admission import Boundary, Choice
 from lexic.parsing.pda.runtime.build import Frame
-from lexic.parsing.pda.runtime.kernel.verdicts.endings import Endings, carried, item_end
+from lexic.parsing.pda.runtime.kernel.verdicts.endings import (
+    Endings,
+    carried,
+    ends_longest,
+    item_end,
+)
 from lexic.parsing.pda.runtime.kernel.verdicts.floors import PENDING, UNSEEN
 from tests.unit.lexic.parsing.pda.runtime.flat_support import flat_arm, flat_clone
 
@@ -126,6 +133,86 @@ def test_an_iteration_that_ends_later_does_not_rank_its_loop() -> None:
     assert Endings.read("ab;;", once, 0, [4, 3]).outlast([PENDING, 2])
     assert Endings.read("ab;;", once, 0, [4, 3]).outlast([4, 2])
     assert not Endings.read("ab;;", loop, 0, [4, 3]).outlast([4, 2])
+
+
+@pytest.mark.parametrize(
+    ("after", "ranks"), [("x", True), (";", False)], ids=["nothing", "the-last"]
+)
+def test_a_loop_the_text_lets_reach_its_frames_end_is_ranked_by_an_iteration(
+    after: str, ranks: bool
+) -> None:
+    """Where the items after the loop can only have taken nothing, it reached as
+    far as its frame, which no way ends later; where they can take the text's
+    last, its own reach is not known."""
+    more: Item = (OP_LIT, ";", 0, -1)
+    stack = [_frame(OPEN, more), _frame(LOOP, (OP_LIT, after, 0, -1))]
+    endings = Endings.read("ab;;", [*stack, _frame(OPEN, more)], 0, [4, 4, 3])
+    assert endings.outlast([4, 4, 2]) is ranks
+
+
+type Lane = FlatArm | Attempt | KWindowSelect | ScanGate
+type Attempt = tuple[tuple[str, bool], tuple[FlatArm, ...]]
+
+
+def _selecting(*arms: FlatArm | FlatClone[str], **also: Lane) -> FlatClone[str]:
+    """A clone whose next character selects one of ``arms``, unless a lane in
+    ``also`` has a say."""
+    selectors = tuple((frozenset(str(k)), False, arm) for k, arm in enumerate(arms))
+    lanes = dict.fromkeys(("default", "attempt", "wide_selectors", "struct_arm"))
+    return flat_clone(selectors=selectors, **{**lanes, **also})
+
+
+CHARACTER: Item = (OP_CC1, ("a", False), 1, 1)
+ESCAPE = _arm((OP_LIT1, "!", 1, 1), CHARACTER)
+
+
+@pytest.mark.parametrize(
+    ("item", "longest"),
+    [
+        ((OP_REF, _selecting(_arm(OPEN)), 1, 1), True),
+        ((OP_LIT, "ab", 0, -1), True),
+        ((OP_REF, _selecting(_arm(CHARACTER), ESCAPE), 0, -1), True),
+        ((OP_REF, _selecting(_selecting(ESCAPE), _arm(CHARACTER)), 0, -1), True),
+        ((OP_REF, _selecting(_arm((OP_CC, ("a", False), 1, -1))), 0, -1), False),
+        ((OP_REF, _selecting(_arm((OP_LIT, "a", 0, 1))), 0, -1), False),
+        ((OP_REF, _selecting(ESCAPE, _arm(OPEN)), 0, -1), False),
+        ((OP_ISLAND, "rule", 0, -1), False),
+    ],
+    ids=[
+        "taken-once",
+        "literal",
+        "character-or-escape",
+        "through-a-dispatch",
+        "run",
+        "optional",
+        "rule",
+        "island",
+    ],
+)
+def test_the_longest_iteration_each_time_reaches_furthest_if_each_has_one_end(
+    item: Item, longest: bool
+) -> None:
+    """One chain of ends, whatever the lengths; an iteration with two ends may
+    leave the next one less."""
+    assert ends_longest(_arm(item), 0) is longest
+
+
+@pytest.mark.parametrize(
+    ("lane", "holds"),
+    [
+        ("default", _arm(CHARACTER)),
+        ("attempt", (("a", False), (_arm(CHARACTER),))),
+        ("wide_selectors", KWindowSelect(())),
+        ("struct_arm", ScanGate(SG_MATCH, Recognizer((), {}), (0,))),
+    ],
+)
+def test_a_choice_the_next_character_does_not_make_has_no_one_end(
+    lane: str, holds: Lane
+) -> None:
+    """A default arm, an attempt, a window and a gate each take an arm the next
+    character's selector does not name, and it may end elsewhere."""
+    clone = _selecting(_arm(CHARACTER), **{lane: holds})
+    assert not ends_longest(_arm((OP_REF, clone, 0, -1)), 0)
 
 
 def test_the_plan_stops_at_the_first_choice_not_proved() -> None:

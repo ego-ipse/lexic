@@ -1016,6 +1016,16 @@ line after it and the cost grows with the text, not with its square.
   (`PdaTables.empty_twice`). A decline used to hide what was missing; an answer
   would not, and was wrong or accepted an ambiguous text.
 - Only for leftmost-longest, over the whole text.
+- **When a loop is trusted.** A choice inside a later iteration is proved only if
+  taking the most there makes the loop reach furthest. Two facts say so: an
+  iteration has one place to end from any one start (the next character selects
+  an arm of fixed length, as a character or `\` and one more), and the loop
+  ended where its frame did, being the last item or followed only by items the
+  text leaves nothing to take (`("|" item)* "|"?` before a letter). Without them
+  a line of pipes proved nothing and every line asked again.
+- **The live drive forces what a reading forces.** Where no stop can go on, the
+  take is no choice (`stop_side_dead`), in a reading and live alike. A live set
+  asked there was one the plan did not hold, and dropped it.
 
 **What a set pays is what it needs**, measured on vyx (the bench row that asks
 boundaries, three sets a parse), where the first build cost the decision path

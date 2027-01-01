@@ -101,12 +101,12 @@ class Verdicts[Carry](LiveSet[Carry]):
             if ((char == "" or char in chars) if negated else char not in chars)
             else self._beyond_class(arm, i, pos)
         )
+        if cls == REST_DEAD or (
+            self._caches.scope.whole()
+            and stop_side_dead(self.stack, arm, i, self.text, pos)
+        ):
+            return True  # stopping is dead: taking is forced, and no choice
         if self._caches.probing:  # inside a reading: it splits, never guesses
-            if cls == REST_DEAD or (
-                self._caches.scope.whole()
-                and stop_side_dead(self.stack, arm, i, self.text, pos)
-            ):
-                return True  # stopping is dead: taking is forced
             way = self._chosen(i, 2)
             if way >= 0:
                 return way == 1

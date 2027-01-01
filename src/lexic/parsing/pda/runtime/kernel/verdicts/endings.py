@@ -23,6 +23,7 @@ __all__ = ["Endings", "carried", "ends_longest", "item_end"]
 class Endings[Carry](NamedTuple):
     """Where one finished drive of a boundary's way ends the boundary's frames.
 
+    :ivar text: The text the drive read.
     :ivar stack: The stack the boundary stands on.
     :ivar item: The top frame's item the boundary is about.
     :ivar ends: Where the drive ended each frame, by depth.
@@ -31,6 +32,7 @@ class Endings[Carry](NamedTuple):
     :ivar last: Whether no way ends the frame later than the drive did.
     """
 
+    text: str
     stack: list[Frame[Carry]]
     item: int
     ends: list[int]
@@ -48,7 +50,7 @@ class Endings[Carry](NamedTuple):
         for depth in range(1, len(stack)):
             outer = last[-1] and ends[depth] == ends[depth - 1]
             last.append(outer or fixed[depth] == ends[depth])
-        return cls(stack, item, ends, fixed, last)
+        return cls(text, stack, item, ends, fixed, last)
 
     def outlast(self, other: list[int]) -> bool:
         """Whether the drive's way is kept over a reading of another way whose
@@ -94,8 +96,14 @@ class Endings[Carry](NamedTuple):
         return (
             outer.arm.his[item] == 1
             or self.fixed[depth] >= 0
-            or (item == outer.arm.n - 1 and self.last[depth - 1])
+            or (self.last[depth - 1] and self._filled(depth - 1, item))
         )
+
+    def _filled(self, depth: int, item: int) -> bool:
+        """Whether ``item`` ended where its frame ``depth`` did: it is the last,
+        or the text leaves the ones after it nothing to take."""
+        ends = {self.ends[depth]}
+        return _after(self.text, self.stack[depth].arm, item, ends) == ends
 
 
 def carried[Carry](stack: list[Frame[Carry]], item: int) -> int:
@@ -119,31 +127,30 @@ def carried[Carry](stack: list[Frame[Carry]], item: int) -> int:
 
 def ends_longest(arm: FlatArm, item: int) -> bool:
     """Whether taking ``item``'s longest iteration each time reaches furthest:
-    it is taken once, or every iteration is one character."""
-    return arm.his[item] == 1 or _one_character(arm, item)
+    it is taken once, or an iteration has one place to end, which leaves the
+    loop one chain of ends."""
+    return arm.his[item] == 1 or _one_end(arm, item)
 
 
-def _one_character(arm: FlatArm, item: int) -> bool:
-    """Whether every iteration of ``item`` is one character long."""
+def _one_end(arm: FlatArm, item: int) -> bool:
+    """Whether an iteration of ``item`` from any one place can end in one place
+    only."""
     kind, load = arm.kinds[item], arm.payloads[item]
-    if kind in TERMINAL_OPS:
-        return kind not in (OP_LIT, OP_LIT1) or len(load) == 1
-    if not isinstance(load, FlatClone) or load.default is not None:
-        return False
-    if load.attempt or load.wide_selectors or load.struct_arm or not load.selectors:
-        return False
-    return all(_character(target) for *_first, target in load.selectors)
+    return kind in TERMINAL_OPS or (isinstance(load, FlatClone) and _selects_one(load))
 
 
-def _character(target: FlatArm | FlatClone) -> bool:
-    """Whether a selector's target is an arm of one character."""
-    return (
-        isinstance(target, FlatArm)
-        and target.n == 1
-        and target.los[0] == target.his[0] == 1
-        and target.kinds[0] in TERMINAL_OPS
-        and _one_character(target, 0)
-    )
+def _selects_one(load: FlatArm | FlatClone) -> bool:
+    """Whether ``load`` is a clone whose next character selects, through any
+    further dispatch, one arm of terminals, each taken a fixed number of
+    times."""
+    if isinstance(load, FlatArm):
+        counts = zip(load.kinds, load.los, load.his)
+        return all(kind in TERMINAL_OPS and lo == hi for kind, lo, hi in counts)
+    if load.default is not None or load.attempt or not load.selectors:
+        return False
+    if load.wide_selectors or load.struct_arm:
+        return False
+    return all(_selects_one(target) for *_first, target in load.selectors)
 
 
 def item_end[Carry](text: str, frames: list[Frame[Carry]]) -> int:
@@ -157,12 +164,22 @@ def item_end[Carry](text: str, frames: list[Frame[Carry]]) -> int:
         item = frame.suspended()
         if frame is not frames[-1] and frame.arm.his[item] != 1:
             return -1
-        for j in range(frame.arm.n - 1, item, -1):
-            found = _starts(text, frame.arm, j, ends)
-            if found is None:
-                return -1
-            ends = found
+        found = _after(text, frame.arm, item, ends)
+        if found is None:
+            return -1
+        ends = found
     return next(iter(ends)) if len(ends) == 1 else -1
+
+
+def _after(text: str, arm: FlatArm, item: int, ends: set[int]) -> set[int] | None:
+    """Every place the items of ``arm`` after ``item`` can start from to end in
+    ``ends``, as :func:`_starts` says it of one."""
+    found: set[int] | None = ends
+    for j in range(arm.n - 1, item, -1):
+        if found is None:
+            return None
+        found = _starts(text, arm, j, found)
+    return found
 
 
 def _starts(text: str, arm: FlatArm, j: int, ends: set[int]) -> set[int] | None:

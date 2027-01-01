@@ -1,5 +1,11 @@
 # Log
 
+## A witness proves choices in a loop of uneven iterations (2027-01-01)
+
+`decisions.md`'s live-set entry: an iteration needs one place to end, not one
+character, a loop may be followed by items the text leaves nothing to take, and
+the live drive forces a take no stop can answer, as a reading does.
+
 ## A set past its bounds asks for a witness (2026-12-31)
 
 `decisions.md`'s live-set entry and `invariants.md`: the last way is driven to
