@@ -1,20 +1,19 @@
-"""Where between main and 7f3afb8b does the vyx document's loss OUTSIDE the boundary verdicts come in? On a GitHub runner.
+"""Where between f863c367 and ccc8f8a0 does the vyx document's loss OUTSIDE the boundary verdicts come in? On a GitHub runner.
 
-Trees: 800fc6d9 (main); larger (main with FlatArm and FlatClone as large as on the branch, larger.py); f863c367 (live set in, nothing later); ccc8f8a0 (everything before the deferral); 7f3afb8b.
-RULE, written before the run. A job per row (lexic-pda, lexic-lex), 80 rounds, each one fresh process per tree, ten orders in turn (the five rotations and their reverses), 6 s of CPU each. No round dropped and none added.
-OUTSIDE is a parse's ms less what its outermost verdicts took. Per round, in % of main's whole ms of that round, 95% interval by Student's t over the rounds.
-- TOTAL = 7f3afb8b minus main. If its interval is not above 0, nothing is placed.
-- FOUR STEPS: larger minus main; f863c367 minus main; ccc8f8a0 minus f863c367; 7f3afb8b minus ccc8f8a0. The last three add up to TOTAL.
-- WIDE: a step's interval is wider than +-0.7%: that step is not decided.
+Trees, in the order of the history: f863c367; ac5ca352; ceadc451; 78d6efeb; ccc8f8a0.
+RULE, written before the run. A job per row (lexic-pda, lexic-lex), 120 rounds, each one fresh process per tree, ten orders in turn (the five rotations and their reverses), 6 s of CPU each. No round dropped and none added.
+OUTSIDE is a parse's ms less what its outermost verdicts took. Per round, in % of f863c367's whole ms of that round, 95% interval by Student's t over the rounds.
+- TOTAL = ccc8f8a0 minus f863c367. If its interval is not above 0, nothing is placed.
+- FOUR STEPS, each tree minus the one before it; they add up to TOTAL.
+- WIDE: a step's interval is wider than 1.4% from end to end: that step is not decided.
 - A STEP: its interval lies above 0. A GAIN: wholly below 0. Else NONE SEEN, with the interval named.
-- ONE PLACE: exactly one of the last three is a step and holds at least two thirds of TOTAL. SPREAD: at least two are steps. Else NOT PLACED.
-- The larger tables explain the part `larger minus main` shows, only if it is a step.
+- ONE PLACE: exactly one is a step and holds at least two thirds of TOTAL. SPREAD: at least two are steps. Else NOT PLACED.
 WHOLE is printed beside it and decides nothing. The wrapper's cost per call is reported per tree and not taken off.
 """
 import json, math, os, statistics as st, subprocess, sys
-P = sys.executable; H = os.path.dirname(os.path.abspath(__file__)); T = ("800fc6d9", "larger", "f863c367", "ccc8f8a0", "7f3afb8b"); N = int(os.environ.get("ROUNDS", 80)); CPU = os.environ.get("CPU", "6")
+P = sys.executable; H = os.path.dirname(os.path.abspath(__file__)); T = ("f863c367", "ac5ca352", "ceadc451", "78d6efeb", "ccc8f8a0"); N = int(os.environ.get("ROUNDS", 120)); CPU = os.environ.get("CPU", "6")
 ROT = [T[k:] + T[:k] for k in range(5)]; ORD = [o for r in ROT for o in (r, r[::-1])]; SEATS = sys.argv[2:]
-Q = {80: 1.9905}.get(N, 2.2)
+Q = {120: 1.9801}.get(N, 2.2)
 def run():
     for seat in SEATS:
         for k in range(N):
@@ -33,11 +32,11 @@ def read():
         say = lambda c: "%+.2f%% [%+.2f, %+.2f]" % c
         total = dif(T[4], T[0], out); print("TOTAL outside", say(total), "| whole", say(dif(T[4], T[0], lambda d: d["ms"])))
         steps = {}
-        for a, b in ((T[1], T[0]), (T[2], T[0]), (T[3], T[2]), (T[4], T[3])):
+        for a, b in zip(T[1:], T):
             c = dif(a, b, out); steps[a] = c
             v = "WIDE" if c[2] - c[1] > 1.4 else "A STEP" if c[1] > 0 else "A GAIN" if c[2] < 0 else "NONE SEEN"
             print(f"{a} - {b}: outside", say(c), v, "| whole", say(dif(a, b, lambda d: d["ms"])))
-        up = [steps[t] for t in T[2:] if steps[t][1] > 0 and steps[t][2] - steps[t][1] <= 1.4]
+        up = [steps[t] for t in T[1:] if steps[t][1] > 0 and steps[t][2] - steps[t][1] <= 1.4]
         print("NOTHING TO PLACE" if total[1] <= 0 else "ONE PLACE" if len(up) == 1 and up[0][0] >= total[0] * 2 / 3 else "SPREAD" if len(up) >= 2 else "NOT PLACED")
 if sys.argv[1] == "run": run()
 read()

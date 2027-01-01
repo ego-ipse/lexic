@@ -10,7 +10,7 @@ jobs:
   sample:
     name: Where outside the verdicts, ${{ matrix.seat }}
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 200
     env:
       PYTHON_GIL: "0"
     strategy:
@@ -29,11 +29,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p sampler/ds
-          for t in 800fc6d9 larger f863c367 ccc8f8a0 7f3afb8b; do
+          for t in f863c367 ac5ca352 ceadc451 78d6efeb ccc8f8a0; do
             mkdir -p "sampler/bt/$t"
-            git archive "${t/larger/800fc6d9}" | tar -x -C "sampler/bt/$t"
+            git archive "$t" | tar -x -C "sampler/bt/$t"
           done
-          uv run python sampler/larger.py sampler/bt/larger
           uv run python -I -c "import sys; print(sys.version, sys._is_gil_enabled())"
           uv run python sampler/vsr.py run ${{ matrix.seat }} | tee sampler/read.txt
       - uses: actions/upload-artifact@v7.0.1
