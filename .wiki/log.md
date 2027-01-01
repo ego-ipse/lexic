@@ -1,5 +1,11 @@
 # Log
 
+## A set past its bounds asks for a witness (2026-12-31)
+
+`decisions.md`'s live-set entry and `invariants.md`: the last way is driven to
+the end of the text once, and kept if it gets there, outlasts the other readings
+and nothing is missing from the set.
+
 ## Two readings part where their ends differ too (2026-12-31)
 
 `decisions.md`'s live-set entry and `invariants.md`: readings that went one way

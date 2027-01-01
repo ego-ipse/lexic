@@ -206,6 +206,18 @@ class Floors[Carry]:
             while floors:
                 self._taken(floors)
 
+    def _missed_run(self, depth: int, pos: int) -> None:
+        """The attempted sub-run rooted at ``depth`` since ``pos`` failed."""
+        witness = self._caches.scope.witness
+        if witness is not None:
+            witness.missed(depth, pos)
+
+    def _strayed(self) -> None:
+        """The drive goes on as another reading than the one it began as."""
+        witness = self._caches.scope.witness
+        if witness is not None:
+            witness.strayed = True
+
     def _reached(
         self, depth: int, floors: list[Floor], ledger: list[int] | None, live: bool
     ) -> int:
@@ -219,6 +231,8 @@ class Floors[Carry]:
             settled = self._settle_floor(floor, got)
             if ledger is not None:
                 ledger[depth] = self.pos if settled else UNSEEN
+                if ledger[depth] != got[0]:
+                    self._strayed()
         return next_stop(floors, ledger, depth)
 
     def _settle_failed(
@@ -237,8 +251,11 @@ class Floors[Carry]:
         """
         floor = self._taken(floors) if live else floors.pop()
         depth = floor[0]
+        self._missed_run(depth, floor[1])
         if ledger is not None:
             ledger[depth:] = [UNSEEN] * (len(ledger) - depth)
+            if depth < len(ledger):
+                self._strayed()
         got = self._missed_at(floor, failure, live)
         if self._settle_floor(floor, got) and ledger is not None:
             ledger[depth] = self.pos

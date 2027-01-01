@@ -979,8 +979,8 @@ so readings that can meet do, the smallest way's first, and a step ends once
 one way is left. At a loop boundary the reading ahead leads one step first
 (`LEAD_STEP`), so a take that dies a character later costs the stop nothing.
 The set is bounded — `SET_MAX` readings, `SET_STEPS` steps, `NESTING_DEPTH`
-splits deep — and past any bound it raises a `ProbeFork` that names it. Before
-it forks past `SET_MAX`, the readings that stand together ahead without
+splits deep — and past any bound it asks for a witness (below), and without one
+raises a `ProbeFork` that names it. Before it forks past `SET_MAX`, the readings that stand together ahead without
 meeting are each driven one character on (`_relieved`): two readings at one
 place can differ only in a frame about to close, and the step keeps them
 waiting for the readings behind. A run of vyx lines that each run on through
@@ -991,6 +991,31 @@ ahead: the readings a round drives on split into pairs of their own further
 ahead, and one round left longer runs of such lines past the bound. Driven on
 every step instead, the readings ahead skip meetings with those arriving from
 behind and the set grows elsewhere, so it is the bound's last resort.
+
+**A set past its bounds asks for a witness** (`verdicts/witness.py`). Many equal
+vyx lines give every line's value an end at every later separator, so the
+readings never meet, though the longest way is plainly the one kept. What the
+set does not know is whether that way lives. So its last way is driven once to
+the end of the text, taking the most at every boundary instead of splitting, and
+kept if it gets there and outlasts every other reading (`verdicts/endings.py`):
+at the outermost frame where the two end apart it ends later, and an end still
+open counts as equal only where the text leaves that frame one place to end. The
+choices it proves are left as the set's answers, so one witness serves every
+line after it and the cost grows with the text, not with its square.
+
+- **Two drives at most.** If the first dies, its last choice is taken back once,
+  for a run that read its own closer. Three, four and nine drives answered the
+  same texts, over 50,244 random texts and 466 long ones.
+- **A drive that went on as another reading is no witness**: a parked stop was
+  resumed in it, or an attempt it began inside failed or settled elsewhere. A
+  choice made in an arm or iteration that was not kept proves nothing either,
+  since the arm's other ends were never compared.
+- **Nothing may be missing from the set.** No witness is asked for where a loop's
+  stops are held by no owner (`Deferral.unowned`), a parked stop is untried, or
+  a rule can match nothing in two ways of which the program runs one
+  (`PdaTables.empty_twice`). A decline used to hide what was missing; an answer
+  would not, and was wrong or accepted an ambiguous text.
+- Only for leftmost-longest, over the whole text.
 
 **What a set pays is what it needs**, measured on vyx (the bench row that asks
 boundaries, three sets a parse), where the first build cost the decision path

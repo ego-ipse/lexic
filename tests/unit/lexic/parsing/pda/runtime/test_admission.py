@@ -12,8 +12,10 @@ from lexic.parsing.pda.compiler.program.opcodes import BUILD_FOLD, BUILD_SEQ
 from lexic.parsing.pda.core.charsets import CharSet
 from lexic.parsing.pda.runtime.admission import (
     NESTING_DEPTH,
+    Boundary,
     KernelCaches,
     RunScope,
+    Witness,
     admits,
     admitted,
     composes,
@@ -394,3 +396,40 @@ def test_a_live_frame_and_its_saved_scalars_key_alike() -> None:
     frame.count = 9
     (_id, _i, key, _clone, _start) = control_signature([frame], 0)[2][0]
     assert key == count_key(arm, frame.i, frame.count, clone) == -1
+
+
+def _choice(pos: int, height: int, ways: int) -> Boundary:
+    """A boundary at ``pos`` under ``height`` frames that can go ``ways`` ways."""
+    return pos, height, (), ways
+
+
+def test_a_witness_takes_the_most_until_a_way_is_forced() -> None:
+    """The forced ways come first; the last way of every boundary after them."""
+    witness = Witness([0], 0)
+    assert [witness.choose(_choice(at, 1, 3), 1) for at in (0, 4)] == [0, 2]
+
+
+def test_a_witness_takes_its_last_choice_back() -> None:
+    """The last one with an earlier way; the ones after it are open again."""
+    witness = Witness([], 0)
+    for at, ways in enumerate((2, 3, 1)):
+        witness.choose(_choice(at, 1, ways), 1)
+    assert witness.taken_back() == [1, 1]
+    assert not Witness([], 0).taken_back()
+
+
+def test_what_a_failed_run_chose_proves_nothing() -> None:
+    """Only the choices made above its root since it began."""
+    witness = Witness([], 0)
+    for at, height in ((1, 3), (4, 2), (4, 3)):
+        witness.choose(_choice(at, height, 2), height)
+    witness.missed(2, 4)
+    assert [choice.depth for choice in witness.choices] == [3, 2, -1]
+
+
+def test_a_way_not_the_last_drops_what_the_last_ran() -> None:
+    """An arm not kept: the choices inside its run are none of the drive's."""
+    witness = Witness([1, 0], 0)
+    witness.choose(_choice(4, 3, 2), 3)
+    witness.choose(_choice(4, 2, 2), 2)
+    assert [choice.depth for choice in witness.choices] == [-1, 2]

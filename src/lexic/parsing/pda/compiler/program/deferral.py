@@ -76,9 +76,10 @@ class Deferral:
         way, longest, and the stops inside it are not held.
     :ivar unowned: The loops whose stops are held nowhere, or not everywhere
         they run: each one that something else than an owner runs.
+    :ivar complete: Whether there is none.
     """
 
-    __slots__ = ("loopbacks", "shared", "withheld", "unowned")
+    __slots__ = ("complete", "loopbacks", "shared", "withheld", "unowned")
 
     def __init__(
         self,
@@ -92,6 +93,7 @@ class Deferral:
         self.shared = len(loopbacks) == 1
         self.withheld = withheld
         self.unowned = unowned
+        self.complete = not unowned
 
     def positions(self, text: str) -> list[int]:
         """Every candidate stop in ``text``, ascending: a position some

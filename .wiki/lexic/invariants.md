@@ -128,8 +128,12 @@ island's extent or an attempt's ends inside a reading split it the same way.
 So a reading that dies is dead on every path, and two that meet share their
 future. A set holds at most `SET_MAX` readings over `SET_STEPS` steps, and a
 reading splits at most `NESTING_DEPTH` times (`forks_deep`, read before the
-split); past any of them the set raises a `ProbeFork` that names the bound, and
-the gated engine answers. `frames_copy` raises past `NESTING_DEPTH` forks, so
+split); past any of them the set settles on its last way if a witness of it
+outlasts the others (`verdicts/witness.py`), else raises a `ProbeFork` that names
+the bound, and the gated engine answers. A witness is asked for only where
+nothing is missing from the set: no loop's stops without an owner, no untried
+stop, no second empty match. Pinned by `parity/test_witness.py`, each condition
+by a text that is wrong or accepted without it. `frames_copy` raises past `NESTING_DEPTH` forks, so
 the bound is checked rather than carried. A split's child settles the sub-runs
 its reading still has to (`_inherited_floors`); an entry its own drive started
 at the bottom owns its root.

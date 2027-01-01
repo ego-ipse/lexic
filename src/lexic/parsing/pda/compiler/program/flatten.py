@@ -337,6 +337,8 @@ class Deferred(Protocol):
     :class:`~lexic.parsing.pda.compiler.program.deferral.Deferral`, which
     reads this module's clones."""
 
+    complete: bool  # whether an owner holds every marked loop's stops
+
     @property
     def shared(self) -> bool:
         """Whether every owner carries the same one."""

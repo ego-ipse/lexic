@@ -248,6 +248,7 @@ class Attempting[Carry](Verdicts[Carry]):
         pos = self.pos
         char = self.text[pos : pos + 1]
         if got is not None and not composes(follow, self.text, got[0]):
+            self._missed_run(len(self.stack), pos)
             got = (self._other_ends(got, follow) or (None,))[0]
         for idx in range(len(entries) if got else ran + 1, len(entries)):
             # `admission.admitted`, read in place: the attempt's hottest test
@@ -270,6 +271,7 @@ class Attempting[Carry](Verdicts[Carry]):
                 raise
             if got is not None:
                 if not composes(follow, self.text, got[0]):
+                    self._missed_run(len(self.stack), pos)
                     got = (self._other_ends(got, follow) or (None,))[0]
                     if got is None:
                         continue
@@ -361,6 +363,9 @@ class Attempting[Carry](Verdicts[Carry]):
         if k >= 0 and self._caches.scope.whole():
             ordered = [(end - pos, picks[end]) for end in sorted(picks)]
             if self._caches.probing:
+                way = self._chosen(k, len(ordered))
+                if way >= 0:
+                    return pos + ordered[way][0], ordered[way][1]
                 raise self._split(
                     [self._extent_side(k, end, values) for end, values in ordered],
                     pos,
@@ -583,10 +588,12 @@ class Attempting[Carry](Verdicts[Carry]):
             claim_ends(fork, holder, sub)
             raise
         except PdaFail:
+            self._missed_run(floor, pos)
             island = self._stolen_at(floor)
         except IslandRefusal as refused:  # no arm's miss: the gated engine's
             raise ProbeFork(f"attempt at {pos}: an island refuses", pos) from refused
         except LexicError:
+            self._missed_run(floor, pos)
             return None
         except Suspended as up:  # last: a miss never tests for it
             up.floors.append((floor, pos, holder, [], None, None))

@@ -31,9 +31,10 @@ continuation, so the splits they all came through the same way are the
 boundaries the live drive meets next, already answered (:func:`planned`).
 
 The set is bounded, at :data:`SET_MAX` readings, :data:`SET_STEPS` steps and
-:data:`~...admission.NESTING_DEPTH` splits. Past any of them it raises a
-:class:`ProbeFork` that says so, and the gated engine decides: the one place a
-boundary is left undecided.
+:data:`~...admission.NESTING_DEPTH` splits. Past any of them its last way is
+driven to the end of the text once, and kept if it gets there and outlasts the
+others (:mod:`.witness`). Otherwise it raises a :class:`ProbeFork` that says so,
+and the gated engine decides: the one place a boundary is left undecided.
 """
 
 from __future__ import annotations
@@ -45,6 +46,7 @@ from lexic.parsing.earley.kernel.forest.support.ambiguity import same_value
 from lexic.parsing.pda.core.errors import ProbeFork
 from lexic.parsing.pda.runtime.admission import (
     NESTING_DEPTH,
+    Boundary,
     Side,
     control_signature,
     forks_deep,
@@ -52,6 +54,12 @@ from lexic.parsing.pda.runtime.admission import (
 from lexic.parsing.pda.runtime.build import Frame
 from lexic.parsing.pda.runtime.kernel.verdicts.floors import PENDING, UNSEEN
 from lexic.parsing.pda.runtime.kernel.verdicts.sides import Sides
+from lexic.parsing.pda.runtime.kernel.verdicts.witness import (
+    Witnessed,
+    bearing,
+    longest,
+    witnessed,
+)
 
 __all__ = [
     "FORKED",
@@ -196,32 +204,57 @@ class LiveSet[Carry](Sides[Carry]):
 
     def _settled(self, roots: Sequence[Callable[[], Side]], ahead_first: bool) -> int:
         """The set itself, from its own split; a decided set leaves the live
-        drive the choices its survivors share past it (:func:`planned`)."""
+        drive the choices its survivors share past it (:func:`planned`). One
+        that passes a bound, or that no rank decides, asks once whether its
+        last way can be witnessed (:meth:`_outlasting`). It settles on that at
+        once, but for a witness that made choices for an audit only if it
+        cannot decide: what it finds out itself answers those too."""
         level = Level(self.stack, self.pos, {})
         readings = [
             Strand(side, (j,), (side[7],), (level,))
             for j, side in enumerate(build() for build in roots)
         ]
-        for _step in range(SET_STEPS):
-            readings = self._merged(readings)
-            ways = {reading.path[0] for reading in readings}  # `_ways`, read in place
-            if len(ways) <= 1:
-                self._caches.scope.answers = planned(readings)
-                return next(iter(ways))
-            readings = self._stepped(readings, ahead_first and not _step)
-            if len(readings) > SET_MAX:
+        before, asked = readings, False
+        found: Witnessed | None = None
+        try:
+            for step in range(SET_STEPS):
+                readings = self._merged(readings)
+                ways = _ways(readings)
+                if len(ways) <= 1:
+                    self._caches.scope.answers = planned(readings)
+                    return next(iter(ways))
+                before = readings
+                readings = self._stepped(readings, ahead_first and not step)
+                if len(readings) <= SET_MAX:
+                    continue
+                if not asked:
+                    asked, found = True, self._outlasting(roots, before)
+                if found is not None and found.sole:
+                    self._caches.scope.answers = found.answers
+                    return found.way
                 readings = self._relieved(readings)
-            if len(readings) > SET_MAX and len(_ways(readings)) > 1:
-                raise ProbeFork(
-                    f"live set at {self.pos}: {len(readings)} readings exceed"
-                    f" {SET_MAX}; the gated engine decides",
-                    self.pos,
-                )
-        raise ProbeFork(
-            f"live set at {self.pos}: undecided after {SET_STEPS} steps;"
-            " the gated engine decides",
-            self.pos,
-        )
+                if len(readings) > SET_MAX and len(_ways(readings)) > 1:
+                    raise _past(self.pos, f"{len(readings)} readings exceed {SET_MAX}")
+            raise _past(self.pos, f"undecided after {SET_STEPS} steps")
+        except ProbeFork:
+            if not asked:
+                found = self._outlasting(roots, before)
+            if found is None:
+                raise
+            self._caches.scope.answers = found.answers
+            return found.way
+
+    def _outlasting(
+        self, roots: Sequence[Callable[[], Side]], readings: list[Strand]
+    ) -> Witnessed | None:
+        """The last way, if a witness of it outlasts every other way's
+        ``readings`` (:meth:`_witnessed`)."""
+        others = [
+            _at(reading, 0)[5]
+            for reading in readings
+            if reading.path[0] != len(roots) - 1
+        ]
+        return self._witnessed(roots, readings[0].levels[0].stack, others)
 
     def _stepped(self, readings: list[Strand], ahead_first: bool) -> list[Strand]:
         """One step: the readings furthest behind driven to where the next one
@@ -237,6 +270,61 @@ class LiveSet[Carry](Sides[Carry]):
         behind = places[0]
         target = places[1] if len(places) > 1 else behind + STEP
         return self._driven(readings, lambda at: at == behind, target)
+
+    def _takes_longest(self) -> bool:
+        """Provided by ``Verdicts`` — whether the decider is leftmost-longest."""
+        raise NotImplementedError
+
+    def _untried(self) -> bool:
+        """Whether the kernel holds a stop nobody has tried, so that where a
+        frame can end is not known. Only a deferring one can."""
+        return False
+
+    def _all_shown(self) -> bool:
+        """Whether no way or value can be missing from what a set is shown: a
+        loop's stops no one holds, a stop not tried yet, or an empty match the
+        program has one value for and the grammar two."""
+        deferral = self.tables.program.deferral
+        held = deferral is None or deferral.complete
+        return held and not self.tables.empty_twice and not self._untried()
+
+    def _witnessed(
+        self,
+        roots: Sequence[Callable[[], Side]],
+        stack: list[Frame[Carry]],
+        others: list[list[int]],
+    ) -> Witnessed | None:
+        """A witness of a boundary's last way (:func:`~.witness.witnessed`),
+        asked for only over the whole text under leftmost-longest, and where the
+        set is shown everything (:meth:`_all_shown`)."""
+        scope = self._caches.scope
+        if scope.witness is not None or not scope.whole():
+            return None
+        if not self._takes_longest() or not self._all_shown():
+            return None
+        audits = len(self._caches.audits)
+        return witnessed(
+            self.text,
+            (roots, stack),
+            others,
+            lambda build: longest(build, self._advance, scope, audits),
+        )
+
+    def _chosen(self, item: int, ways: int) -> int:
+        """The way a witness takes at a boundary of ``item`` of the top frame
+        that can go ``ways`` ways, or ``-1`` where none is being driven and the
+        reading splits. One made for an audit or a cut text proves nothing."""
+        caches = self._caches
+        witness, side = caches.scope.witness, caches.side
+        if witness is None:
+            return -1
+        depth = -1
+        if len(caches.audits) != witness.audits:
+            witness.audited = True
+        elif side is not None and caches.scope.whole():
+            depth = bearing(self.stack, item, side[5])
+        key = (*control_signature(self.stack, self.pos), ways)
+        return witness.choose(key, depth)
 
     def _relieved(self, readings: list[Strand]) -> list[Strand]:
         """A set past its bound, before it forks: the readings that stand
@@ -363,7 +451,12 @@ class LiveSet[Carry](Sides[Carry]):
         return take if verdict == TAKE else stop
 
 
-def planned(survivors: list[Strand]) -> list[tuple[tuple[Any, ...], int]]:
+def _past(pos: int, bound: str) -> ProbeFork:
+    """The refusal of a set at ``pos`` that passed ``bound``."""
+    return ProbeFork(f"live set at {pos}: {bound}; the gated engine decides", pos)
+
+
+def planned(survivors: list[Strand]) -> list[tuple[Boundary, int]]:
     """The choices every survivor of a decided set made at the splits past its
     own, in the order the live drive meets them, as ``(boundary key, way)`` —
     last first, for popping.
@@ -375,7 +468,7 @@ def planned(survivors: list[Strand]) -> list[tuple[tuple[Any, ...], int]]:
     settle them. The plan stops at the first split some survivor has not
     reached, or where two part.
     """
-    plan: list[tuple[tuple[Any, ...], int]] = []
+    plan: list[tuple[Boundary, int]] = []
     at = 1
     while survivors and all(len(reading.path) > at for reading in survivors):
         choices = {(reading.levels[at].key, reading.path[at]) for reading in survivors}

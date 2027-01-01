@@ -50,6 +50,7 @@ from lexic.parsing.pda.runtime.admission import Side
 from lexic.parsing.pda.runtime.islands import ISLAND_WINDOW
 from lexic.parsing.pda.runtime.kernel.kernel import KERNELS, kernel_for
 from lexic.parsing.pda.runtime.kernel.verdicts import verdicts as verdicts_mod
+from lexic.parsing.pda.runtime.kernel.verdicts.liveset import LiveSet
 from lexic.parsing.products import model_product
 from tests.parity_helpers import answers
 from tests.unit.lexic.parsing.pda.runtime.kernel.verdicts.side_support import (
@@ -359,7 +360,8 @@ def test_a_boundary_in_a_reading_splits_and_answers_without_the_gated_engine(
 ):
     """The terminal boundary inside a reading splits into one side per end
     instead of standing: the predictive parse answers with the gated
-    engine's model and never reaches it. Standing there, it falls back."""
+    engine's model and never reaches it. Standing there, with no witness to
+    settle the set instead, it falls back."""
     text = "aaa"
     compiled, product, kernel, (predictive, gated) = _predictive(
         SPLIT_RUN, "engine-reach-split-run", text
@@ -369,6 +371,7 @@ def test_a_boundary_in_a_reading_splits_and_answers_without_the_gated_engine(
     assert reach["earley"] == 0, "the split fell back to the gated engine"
     with pytest.MonkeyPatch.context() as standing:
         standing.setattr(verdicts_mod.Verdicts, "_span_both", _raise_boundary)
+        standing.setattr(LiveSet, "_witnessed", lambda *_asked: None)
         compiled.parse(text, cores=1)
     assert reach["earley"] == 1
     tally, _answer = span_tally(

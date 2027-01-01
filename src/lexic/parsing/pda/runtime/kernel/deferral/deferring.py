@@ -449,6 +449,15 @@ class Deferring[Carry](Resuming[Carry]):
         ]
         self._deferral.lanes[id(side)] = (side, lane)
 
+    def _untried(self) -> bool:
+        """Whether a park, its own or a side's, has a stop to resume at."""
+        lanes = [lane for _side, lane in self._deferral.lanes.values()]
+        return any(
+            self._candidates_of(park)
+            for parks in (self._deferral.parks, *lanes)
+            for park in parks
+        )
+
     def _candidates_of(self, park: Park[Carry]) -> list[int]:
         """The park's candidates, listed on first need."""
         memo = park.memo

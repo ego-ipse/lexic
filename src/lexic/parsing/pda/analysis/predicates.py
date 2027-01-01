@@ -407,6 +407,15 @@ def seq_nullable(d: GrammarAnalysis, items: Sequence[IrItem]) -> bool:
     return all(item.vanishes(d.nullable) for item in items)
 
 
+def empty_twice(d: GrammarAnalysis, body: IrAlternation) -> bool:
+    """Whether two arms of ``body``, or of a group inside it, can match nothing:
+    a clone keeps one of them, so its empty match may have a second value."""
+    groups = [i.atom for arm in body for i in arm if isinstance(i.atom, IrAlternation)]
+    return sum(seq_nullable(d, arm) for arm in body) > 1 or any(
+        empty_twice(d, group) for group in groups
+    )
+
+
 def unit_runs(rules: Mapping[str, IrRule]) -> frozenset[str]:
     """The rules that derive exactly ``B{1,M}`` for one reference-free atom ``B``.
 

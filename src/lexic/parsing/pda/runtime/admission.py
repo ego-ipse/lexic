@@ -28,9 +28,12 @@ __all__ = [
     "NO_ROUTE",
     "RunScope",
     "Audit",
+    "Boundary",
+    "Choice",
     "Floor",
     "RouteLane",
     "Side",
+    "Witness",
     "control_signature",
     "count_key",
     "KernelCaches",
@@ -104,6 +107,14 @@ being parsed. The root output is held apart from the stack because a side that
 completes has emptied it."""
 
 
+type Control = tuple[int, int, tuple[tuple[int, int, int, int, int], ...]]
+"""A control state (:func:`control_signature`): the position, how many frames
+stand, and each frame's arm, item, iteration count, clone and span start."""
+
+type Boundary = tuple[int, int, tuple[tuple[int, int, int, int, int], ...], int]
+"""A boundary a reading came to: its control state, and its number of ways."""
+
+
 def admits(char: str, chars: Any, negated: Any) -> bool:
     """Whether an attempt entry's FIRST pre-filter admits the lookahead.
 
@@ -171,6 +182,77 @@ def composes(follow: Any, text: str, end: int) -> bool:
     return end >= len(text) or follow.has(text[end : end + 1])
 
 
+class Choice(NamedTuple):
+    """One boundary a witness came to, and the way it took.
+
+    :ivar key: The boundary: its control state and its number of ways.
+    :ivar way: The way taken, in the decider's order.
+    :ivar depth: The least depth from which every frame on the stack ends where
+        the choice does; ``-1`` where the choice proves nothing.
+    """
+
+    key: Boundary
+    way: int
+    depth: int
+
+
+class Witness:
+    """One way of a boundary being driven to the end of the text, the most
+    taken at every boundary it comes to (:mod:`~...verdicts.witness`).
+
+    :ivar forced: The ways its first choices take instead.
+    :ivar audits: How many audit runs were in flight when it began.
+    :ivar audited: Whether it made a choice inside a later one.
+    :ivar choices: The choices it made, in order.
+    :ivar strayed: Whether the drive went on as another reading than the way's.
+    """
+
+    __slots__ = ("audited", "audits", "choices", "forced", "strayed")
+
+    audited: bool
+    audits: int
+    choices: list[Choice]
+    forced: list[int]
+    strayed: bool
+
+    def __init__(self, forced: list[int], audits: int) -> None:
+        """A drive that has come to no boundary yet."""
+        self.forced = forced
+        self.audited = False
+        self.audits = audits
+        self.choices = []
+        self.strayed = False
+
+    def choose(self, key: Boundary, depth: int) -> int:
+        """The way taken at the boundary ``key``: the forced one, else the last.
+        Any other leaves out what the last ran since the boundary's place."""
+        at = len(self.choices)
+        way = self.forced[at] if at < len(self.forced) else key[-1] - 1
+        if way != key[-1] - 1:
+            self.missed(key[1], key[0])
+        self.choices.append(Choice(key, way, depth))
+        return way
+
+    def missed(self, depth: int, pos: int) -> None:
+        """The sub-run rooted at ``depth`` since ``pos`` failed: the choices
+        made inside it are no part of what the drive goes on as."""
+        self.choices = [
+            choice._replace(depth=-1)
+            if choice.key[0] >= pos and choice.key[1] > depth
+            else choice
+            for choice in self.choices
+        ]
+
+    def taken_back(self) -> list[int]:
+        """The ways to force next, the drive having died: its last choice that
+        has an earlier way takes that, the ones after it are open again. Empty
+        when none has."""
+        ways = [choice.way for choice in self.choices]
+        while ways and not ways[-1]:
+            ways.pop()
+        return [*ways[:-1], ways[-1] - 1] if ways else []
+
+
 class RunScope:
     """Where one kernel's run stands in its parse — whether its text and root
     are the document's — and what its live sets already know.
@@ -191,16 +273,27 @@ class RunScope:
         one does, every sub-run past it in the same drive suspends. A side's
         drive is a level of its own, and a context that puts state back
         clears it.
+    :ivar witness: The drive that takes the most at every boundary, while one
+        runs (:class:`Witness`).
     """
 
-    __slots__ = ("answers", "bound", "catching", "cut", "delegate", "nested")
+    __slots__ = (
+        "answers",
+        "bound",
+        "catching",
+        "cut",
+        "delegate",
+        "nested",
+        "witness",
+    )
 
-    answers: list[tuple[tuple[Any, ...], int]]
+    answers: list[tuple[Boundary, int]]
     bound: int
     catching: int
     cut: bool
     delegate: bool
     nested: int
+    witness: Witness | None
 
     def __init__(self, delegate: bool = False) -> None:
         """A run over the whole text, its sets knowing nothing yet."""
@@ -210,6 +303,7 @@ class RunScope:
         self.cut = False
         self.delegate = delegate
         self.nested = 0
+        self.witness = None
 
     def whole(self) -> bool:
         """Whether the text is the whole document and the stack's root its
@@ -494,7 +588,7 @@ def _fork(lst: list[Any], remap: dict[int, list[Any]]) -> list[Any]:
     return got
 
 
-def control_signature(stack: list[Frame], pos: int) -> tuple[Any, ...]:
+def control_signature(stack: list[Frame], pos: int) -> Control:
     """What a probe side must SHARE with the other to have a common future.
 
     The stack IS the continuation, so two sides at the same position with the
